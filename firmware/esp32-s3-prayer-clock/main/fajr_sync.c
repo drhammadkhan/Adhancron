@@ -6,11 +6,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mbedtls/sha256.h"
@@ -106,92 +108,169 @@ static bool fetch_published_sha256(char hex[65]) {
     return length == 64 || isspace((unsigned char)body[64]);
 }
 
-/* Downloads to a temporary file, checking size, free space and checksum. */
-static bool download_verified(const char *expected_hex, char *error, size_t error_size) {
+/*
+ * One HTTP request for bytes [*written, end). Appends to the open file and
+ * hashing context. Returns true when the whole file has been received.
+ * A slow or dropped connection returns false with *written advanced, so
+ * the caller can resume with a Range request.
+ */
+static bool download_part(
+        FILE *file, mbedtls_sha256_context *context, uint8_t *buffer,
+        int64_t *written, int64_t *total, char *error, size_t error_size) {
     const esp_http_client_config_t config = {
         .url = FAJR_SYNC_URL,
         .crt_bundle_attach = esp_crt_bundle_attach,
-        .timeout_ms = 20000,
+        .timeout_ms = 10000,
         .buffer_size = 4096,
-        .keep_alive_enable = true,
     };
     esp_http_client_handle_t client = esp_http_client_init(&config);
     if (client == NULL) {
         strlcpy(error, "could not start the download", error_size);
         return false;
     }
-    uint8_t *buffer = malloc(FAJR_SYNC_CHUNK);
-    FILE *file = NULL;
-    bool ok = false;
-    int64_t written = 0;
-    mbedtls_sha256_context context;
-    mbedtls_sha256_init(&context);
-
-    if (buffer == NULL) {
-        strlcpy(error, "not enough memory", error_size);
-        goto cleanup;
+    char range[48];
+    if (*written > 0) {
+        snprintf(range, sizeof(range), "bytes=%lld-", (long long)*written);
+        esp_http_client_set_header(client, "Range", range);
     }
+    bool complete = false;
     if (esp_http_client_open(client, 0) != ESP_OK) {
         strlcpy(error, "could not reach GitHub Pages", error_size);
-        goto cleanup;
+        esp_http_client_cleanup(client);
+        return false;
     }
     const int64_t length = esp_http_client_fetch_headers(client);
     const int http_status = esp_http_client_get_status_code(client);
-    if (http_status != 200 || length <= 0 || length > FAJR_SYNC_MAX_BYTES) {
-        snprintf(error, error_size, "download refused (HTTP %d, %lld bytes)",
-            http_status, (long long)length);
-        goto close;
+    const bool resumed = *written > 0 && http_status == 206;
+    if (*written > 0 && http_status == 200) {
+        /* The server ignored the range: start again from the beginning. */
+        if (fseek(file, 0, SEEK_SET) != 0 || ftruncate(fileno(file), 0) != 0 ||
+                mbedtls_sha256_starts(context, 0) != 0) {
+            strlcpy(error, "could not restart the download", error_size);
+            goto done;
+        }
+        *written = 0;
     }
-    uint64_t free_bytes = 0;
-    if (esp_vfs_fat_info(ADHAN_SD_BASE_PATH, NULL, &free_bytes) != ESP_OK ||
-            (uint64_t)length + ADHAN_LIBRARY_SD_RESERVE_BYTES > free_bytes) {
-        strlcpy(error, "not enough free space on the SD card", error_size);
-        goto close;
+    if ((http_status != 200 && !resumed) || length <= 0) {
+        snprintf(error, error_size, "download refused (HTTP %d)", http_status);
+        goto done;
+    }
+    if (*total == 0) {
+        *total = *written + length;
+        uint64_t free_bytes = 0;
+        if (*total > FAJR_SYNC_MAX_BYTES) {
+            strlcpy(error, "the published file is too large", error_size);
+            goto done;
+        }
+        if (esp_vfs_fat_info(ADHAN_SD_BASE_PATH, NULL, &free_bytes) != ESP_OK ||
+                (uint64_t)*total + ADHAN_LIBRARY_SD_RESERVE_BYTES > free_bytes) {
+            strlcpy(error, "not enough free space on the SD card", error_size);
+            goto done;
+        }
+    } else if (*written + length != *total) {
+        strlcpy(error, "the published file changed during the download", error_size);
+        goto done;
+    }
+    int stalls = 0;
+    while (*written < *total) {
+        const int64_t remaining = *total - *written;
+        const int wanted = remaining > FAJR_SYNC_CHUNK ? FAJR_SYNC_CHUNK : (int)remaining;
+        const int read = esp_http_client_read(client, (char *)buffer, wanted);
+        if (read == -ESP_ERR_HTTP_EAGAIN || read == 0) {
+            /* A read timed out or a TLS record carried no body yet. Wait
+             * up to a minute for more data before resuming afresh. */
+            if (esp_http_client_is_complete_data_received(client) || ++stalls > 6) {
+                snprintf(error, error_size, "stalled after %lld of %lld KB",
+                    (long long)(*written / 1024), (long long)(*total / 1024));
+                goto done;
+            }
+            continue;
+        }
+        if (read < 0) {
+            snprintf(error, error_size, "connection lost after %lld of %lld KB",
+                (long long)(*written / 1024), (long long)(*total / 1024));
+            goto done;
+        }
+        stalls = 0;
+        if (fwrite(buffer, 1, (size_t)read, file) != (size_t)read ||
+                mbedtls_sha256_update(context, buffer, (size_t)read) != 0) {
+            strlcpy(error, "could not write to the SD card", error_size);
+            goto done;
+        }
+        *written += read;
+    }
+    complete = true;
+
+done:
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+    return complete;
+}
+
+/* Downloads to a temporary file, resuming after interruptions, then
+ * verifies the whole file against the published checksum. */
+static bool download_verified(const char *expected_hex, char *error, size_t error_size) {
+    uint8_t *buffer = malloc(FAJR_SYNC_CHUNK);
+    if (buffer == NULL) {
+        strlcpy(error, "not enough memory", error_size);
+        return false;
     }
     mkdir(ADHAN_LIBRARY_DIR, 0775);
     remove(FAJR_SYNC_TEMP_PATH);
-    file = fopen(FAJR_SYNC_TEMP_PATH, "wb");
-    if (file == NULL || mbedtls_sha256_starts(&context, 0) != 0) {
-        strlcpy(error, "could not write to the SD card", error_size);
-        goto close;
-    }
-    while (written < length) {
-        const int wanted = length - written > FAJR_SYNC_CHUNK
-            ? FAJR_SYNC_CHUNK : (int)(length - written);
-        const int read = esp_http_client_read(client, (char *)buffer, wanted);
-        if (read <= 0) {
-            strlcpy(error, "the download stopped early", error_size);
-            goto close;
-        }
-        if (fwrite(buffer, 1, (size_t)read, file) != (size_t)read ||
-                mbedtls_sha256_update(&context, buffer, (size_t)read) != 0) {
-            strlcpy(error, "could not write to the SD card", error_size);
-            goto close;
-        }
-        written += read;
-    }
-    uint8_t digest[32];
-    char actual_hex[65];
-    if (mbedtls_sha256_finish(&context, digest) != 0) goto close;
-    hex_digest(digest, actual_hex);
-    if (strcmp(actual_hex, expected_hex) != 0) {
-        strlcpy(error, "the download did not match its checksum", error_size);
-        goto close;
-    }
-    ok = true;
+    FILE *file = fopen(FAJR_SYNC_TEMP_PATH, "wb");
+    mbedtls_sha256_context context;
+    mbedtls_sha256_init(&context);
+    bool ok = file != NULL && mbedtls_sha256_starts(&context, 0) == 0;
+    if (!ok) strlcpy(error, "could not write to the SD card", error_size);
 
-close:
-    esp_http_client_close(client);
-cleanup:
-    mbedtls_sha256_free(&context);
-    if (file != NULL && fclose(file) != 0) {
-        strlcpy(error, "could not finish writing to the SD card", error_size);
-        ok = false;
+    /* Keep the radio awake so a long download is not slowed or dropped. */
+    wifi_ps_type_t previous_power_save = WIFI_PS_MIN_MODEM;
+    esp_wifi_get_ps(&previous_power_save);
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    int64_t written = 0;
+    int64_t total = 0;
+    bool complete = false;
+    for (int attempt = 0; ok && !complete && attempt < 6; attempt++) {
+        if (attempt > 0) {
+            if (playback_busy()) {
+                strlcpy(error, "paused for adhan playback", error_size);
+                break;
+            }
+            ESP_LOGW(TAG, "Resuming the Fajr adhan download at %lld bytes (%s)",
+                (long long)written, error);
+            vTaskDelay(pdMS_TO_TICKS(2000 * attempt));
+        }
+        const int64_t before = written;
+        complete = download_part(file, &context, buffer, &written, &total, error, error_size);
+        /* Give up early on refusals that a retry will not fix. */
+        if (!complete && written == before &&
+                (strstr(error, "refused") || strstr(error, "space") || strstr(error, "large") ||
+                    strstr(error, "SD card"))) {
+            break;
+        }
     }
-    if (!ok) remove(FAJR_SYNC_TEMP_PATH);
+    esp_wifi_set_ps(previous_power_save);
     free(buffer);
-    esp_http_client_cleanup(client);
-    return ok;
+
+    if (file != NULL && fclose(file) != 0 && complete) {
+        strlcpy(error, "could not finish writing to the SD card", error_size);
+        complete = false;
+    }
+    if (complete) {
+        uint8_t digest[32];
+        char actual_hex[65];
+        complete = mbedtls_sha256_finish(&context, digest) == 0;
+        if (complete) {
+            hex_digest(digest, actual_hex);
+            if (strcmp(actual_hex, expected_hex) != 0) {
+                strlcpy(error, "the download did not match its checksum", error_size);
+                complete = false;
+            }
+        }
+    }
+    mbedtls_sha256_free(&context);
+    if (!complete) remove(FAJR_SYNC_TEMP_PATH);
+    return complete;
 }
 
 /* Returns the delay before the next check, in minutes. */
