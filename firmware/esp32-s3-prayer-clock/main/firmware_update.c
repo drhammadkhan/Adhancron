@@ -17,6 +17,7 @@
 #include "freertos/task.h"
 
 #include "download_lock.h"
+#include "resumable_http.h"
 
 #define OTA_VERSION_URL "https://drhammadkhan.github.io/Adhancron/firmware/version.txt"
 #define OTA_IMAGE_URL "https://drhammadkhan.github.io/Adhancron/firmware/adhan-clock-esp32-s3-ota.bin"
@@ -112,6 +113,77 @@ static bool fetch_latest_version(char version[32]) {
     return true;
 }
 
+typedef struct {
+    const esp_partition_t *partition;
+    esp_ota_handle_t handle;
+    bool begun;
+} ota_download_t;
+
+static bool ota_accept_size(void *context, int64_t total, char *error, size_t error_size) {
+    ota_download_t *download = context;
+    if (total > (int64_t)download->partition->size) {
+        strlcpy(error, "the image is larger than the update partition", error_size);
+        return false;
+    }
+    if (esp_ota_begin(download->partition, OTA_WITH_SEQUENTIAL_WRITES, &download->handle) != ESP_OK) {
+        strlcpy(error, "could not prepare the update partition", error_size);
+        return false;
+    }
+    download->begun = true;
+    return true;
+}
+
+static esp_err_t ota_write(void *context, const uint8_t *data, size_t length) {
+    ota_download_t *download = context;
+    return download->begun ? esp_ota_write(download->handle, data, length) : ESP_FAIL;
+}
+
+static esp_err_t ota_restart(void *context) {
+    ota_download_t *download = context;
+    if (download->begun) {
+        esp_ota_abort(download->handle);
+        download->begun = false;
+    }
+    if (esp_ota_begin(download->partition, OTA_WITH_SEQUENTIAL_WRITES, &download->handle) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    download->begun = true;
+    return ESP_OK;
+}
+
+/* Downloads the image into the spare OTA partition, resuming after stalls
+ * and dropped connections, then validates it and selects it for boot. */
+static esp_err_t download_and_install(const char *image_url, char *error, size_t error_size) {
+    ota_download_t download = {.partition = esp_ota_get_next_update_partition(NULL)};
+    if (download.partition == NULL) {
+        strlcpy(error, "no update partition", error_size);
+        return ESP_FAIL;
+    }
+    const resumable_http_sink_t sink = {
+        .accept_size = ota_accept_size,
+        .write = ota_write,
+        .restart = ota_restart,
+        .context = &download,
+    };
+    int64_t received = 0;
+    if (!resumable_http_get(image_url, download.partition->size, &sink,
+            &received, error, error_size)) {
+        if (download.begun) esp_ota_abort(download.handle);
+        return ESP_FAIL;
+    }
+    /* esp_ota_end verifies the image (chip, segments and checksum/hash). */
+    esp_err_t result = esp_ota_end(download.handle);
+    if (result != ESP_OK) {
+        snprintf(error, error_size, "the downloaded image is invalid (%s)", esp_err_to_name(result));
+        return result;
+    }
+    result = esp_ota_set_boot_partition(download.partition);
+    if (result != ESP_OK) {
+        snprintf(error, error_size, "could not select the new image (%s)", esp_err_to_name(result));
+    }
+    return result;
+}
+
 static bool install_update(const char *version) {
     if (safe_window != NULL && !safe_window()) {
         set_status(false, "Version %s is ready; installation is postponed around adhan time", version);
@@ -130,43 +202,27 @@ static bool install_update(const char *version) {
         return false;
     }
     set_status(true, "Installing version %s", version);
-    wifi_ps_type_t previous_power_save = WIFI_PS_MIN_MODEM;
-    esp_wifi_get_ps(&previous_power_save);
-    esp_wifi_set_ps(WIFI_PS_NONE);
-
     char image_url[192];
     const int image_url_length = snprintf(
         image_url, sizeof(image_url), "%s?v=%s", OTA_IMAGE_URL, version);
     if (image_url_length < 0 || (size_t)image_url_length >= sizeof(image_url)) {
         download_lock_give();
-        esp_wifi_set_ps(previous_power_save);
         xSemaphoreGive(playback_lock);
         set_status(false, "Update URL is invalid");
         return false;
     }
-    const esp_http_client_config_t http_config = {
-        .url = image_url,
-        .crt_bundle_attach = esp_crt_bundle_attach,
-        .timeout_ms = 20000,
-        .buffer_size = 4096,
-        .keep_alive_enable = true,
-    };
-    const esp_https_ota_config_t ota_config = {
-        .http_config = &http_config,
-    };
     ESP_LOGI(TAG, "Installing firmware %s from %s", version, image_url);
-    const esp_err_t result = esp_https_ota(&ota_config);
+    char error[72] = "the download failed";
+    const esp_err_t result = download_and_install(image_url, error, sizeof(error));
     download_lock_give();
-    esp_wifi_set_ps(previous_power_save);
     xSemaphoreGive(playback_lock);
     if (result != ESP_OK) {
         /* Free internal RAM helps tell memory pressure from network trouble. */
         const unsigned internal_kb = (unsigned)(heap_caps_get_largest_free_block(
             MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024);
         ESP_LOGE(TAG, "Firmware installation failed: %s (largest internal block %u KB)",
-            esp_err_to_name(result), internal_kb);
-        set_status(false, "Update failed: %s (internal RAM block %u KB); will retry",
-            esp_err_to_name(result), internal_kb);
+            error, internal_kb);
+        set_status(false, "Update failed: %s (RAM %u KB); will retry", error, internal_kb);
         return false;
     }
 

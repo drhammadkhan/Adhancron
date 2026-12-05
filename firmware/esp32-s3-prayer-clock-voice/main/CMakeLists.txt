@@ -6,6 +6,7 @@ idf_component_register(
         "${ADHAN_BASE_MAIN}/adhan_library.c"
         "${ADHAN_BASE_MAIN}/download_lock.c"
         "${ADHAN_BASE_MAIN}/fajr_sync.c"
+        "${ADHAN_BASE_MAIN}/resumable_http.c"
         "${ADHAN_BASE_MAIN}/battery_monitor.c"
         "${ADHAN_BASE_MAIN}/battery_status.c"
         "${ADHAN_BASE_MAIN}/cast_sender.c"
