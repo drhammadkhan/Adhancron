@@ -194,7 +194,7 @@ h2 { margin-bottom: 6px; font-size: 1.35rem; line-height: 1.2; }
 .focus-preview em { margin-top: auto; height: 18px; background: #163b38; }
 .receiver-panel { margin: 15px 0; padding: 15px; background: #f2f6f3; border-left: 3px solid var(--teal); border-radius: 6px; }
 .inline-control, .password-control { display: grid; grid-template-columns: 1fr 46px; gap: 8px; }
-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select {
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type=file]), select {
   width: 100%;
   min-height: 46px;
   padding: 10px 12px;
@@ -241,7 +241,6 @@ output { float: right; color: var(--green-2); font-variant-numeric: tabular-nums
 .divider { height: 1px; margin: 20px 0; background: var(--line); }
 .upload-row, .update-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px; }
 .upload-row p, .update-row p { margin-bottom: 0; }
-.library-row{margin-top:12px}
 .file-button { min-height: 40px; padding: 9px 12px; display: inline-flex; align-items: center; color: var(--green); background: var(--surface); border: 1px solid #aebbb6; }
 .file-button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .device-links { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }

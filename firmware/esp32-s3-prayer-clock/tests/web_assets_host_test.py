@@ -101,6 +101,17 @@ class WebAssetsTest(unittest.TestCase):
         self.assertIn("web/library.js", cmake)
         self.assertIn("adhan_library.c", cmake)
 
+    def test_hidden_file_inputs_do_not_cover_upload_buttons(self):
+        # The general input style (width 100%, padding) must not apply to
+        # the hidden file inputs, or they cover the Upload buttons.
+        css = (WEB / "app.css").read_text()
+        rule = next(line for line in css.splitlines()
+                    if line.startswith('input:not([type="checkbox"])'))
+        self.assertIn(":not([type=file])", rule)
+        self.assertIn(".file-button input { position: absolute; width: 1px;", css)
+        script = (WEB / "library.js").read_text()
+        self.assertIn("Ready to upload", script)
+
     def test_mobile_save_dock_is_viewport_centred(self):
         css = (WEB / "app.css").read_text()
         self.assertIn(".save-dock {", css)

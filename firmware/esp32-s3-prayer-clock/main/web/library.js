@@ -38,7 +38,8 @@ function renderLibrary(data) {
   list.innerHTML = '';
   data.files.forEach(file => {
     const row = document.createElement('div');
-    row.className = 'upload-row library-row';
+    row.className = 'upload-row';
+    row.style.marginTop = '12px';
     const text = document.createElement('div');
     const title = document.createElement('strong');
     title.textContent = libraryLabel(file);
@@ -126,7 +127,23 @@ async function uploadLibraryAdhan(button) {
   byId('library-audio').value = '';
 }
 
+// Confirm which file was chosen, since the file input itself is hidden.
+const uploadNotices = { 'library-audio': 'library-notice', 'adhan-audio': 'adhan-upload', 'takbeer-audio': 'takbeer-upload' };
+function initFileChoices() {
+  Object.entries(uploadNotices).forEach(([inputId, noticeId]) => {
+    const input = byId(inputId);
+    if (!input) return;
+    input.addEventListener('change', event => {
+      // Uploads save on their own, so do not raise the unsaved-changes dock.
+      event.stopPropagation();
+      if (input.files[0]) setNotice(byId(noticeId), `Ready to upload: ${input.files[0].name}. Press Upload.`);
+    });
+    input.addEventListener('input', event => event.stopPropagation());
+  });
+}
+
 function initLibrary() {
+  initFileChoices();
   const library = byId('adhan-library');
   if (!library) return;
   // Library changes save immediately, so keep them away from the settings
