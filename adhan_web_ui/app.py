@@ -20,6 +20,8 @@ from eid_schedule import DEFAULT_END, DEFAULT_INTERVAL, DEFAULT_START, next_slot
 from generate_prayer_times import generate_configured_times, location_from_values
 from apply_adhan_cron import apply_updates
 from trigger_ha import trigger
+import adhan_library
+from adhan_library import LibraryError, prayer_audio_url
 try:
     from .cron_manager import AdhanCronManager, CronError, create_runtime_manager
     from .override_manager import OverrideManager
@@ -79,6 +81,16 @@ class SettingsUpdate(BaseModel):
     eid_takbeer_interval: str | None = None
 
 
+class AdhanSelectionUpdate(BaseModel):
+    fajr: str | None = None
+    others: str | None = None
+
+
+class AdhanUpdate(BaseModel):
+    name: str | None = None
+    rotation: bool | None = None
+
+
 class LocationSearchRequest(BaseModel):
     query: str
 
@@ -116,6 +128,7 @@ def version() -> dict:
             "airplay": True,
             "dlna": True,
             "eid_takbeer": True,
+            "adhan_library": True,
         },
     }
 
@@ -293,18 +306,22 @@ def update_settings(payload: SettingsUpdate, request: Request) -> dict:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
-        audio_url = default_audio_url()
-        manager.update_all_job_commands(
-            audio_url,
-            DEFAULT_VOLUME,
-            trigger_command(audio_url, DEFAULT_VOLUME),
-        )
+        _sync_job_commands()
     except CronError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     response = _settings_response(request)
     if location_updated:
         response["prayer_times_message"] = generation.summary
     return response
+
+
+def _job_command_for(label: str | None) -> tuple[str, str, str]:
+    audio_url = prayer_audio_url(label)
+    return audio_url, DEFAULT_VOLUME, trigger_command(audio_url, DEFAULT_VOLUME)
+
+
+def _sync_job_commands() -> None:
+    manager.update_job_commands_by_label(_job_command_for)
 
 
 @app.get("/api/speakers/airplay")
@@ -358,8 +375,18 @@ def dlna_speakers() -> dict:
 
 
 @app.post("/api/play")
-def play_adhan(request: Request) -> dict:
-    audio_url = default_audio_url(_request_base_url(request))
+def play_adhan(request: Request, adhan: str | None = None) -> dict:
+    """Test playback: what Dhuhr to Isha would play, or one library recording."""
+    base_url = _request_base_url(request)
+    if adhan == adhan_library.DEFAULT_AUDIO_FILE:
+        audio_url = default_audio_url(base_url)
+    elif adhan:
+        if adhan_library.library_path(adhan) is None:
+            raise HTTPException(status_code=404, detail="Adhan recording not found")
+        audio_url = adhan_library.audio_url_for(adhan, base_url)
+    else:
+        # trigger() resolves the placeholder to the chosen recording.
+        audio_url = adhan_library.prayer_audio_url("Dhuhr", base_url)
 
     try:
         trigger(audio_url, float(DEFAULT_VOLUME))
@@ -488,7 +515,77 @@ def _log_audio_request(
 def _audio_path(filename: str) -> Path:
     if filename == DEFAULT_TAKBEER_FILE and TAKBEER_OVERRIDE_FILE.exists():
         return TAKBEER_OVERRIDE_FILE
+    library_file = adhan_library.library_path(filename)
+    if library_file is not None:
+        return library_file
+    prayer = adhan_library.placeholder_prayer(filename)
+    if prayer is not None:
+        # A speaker given the placeholder directly (rather than through
+        # trigger_ha) still gets a valid recording; the choice is not recorded
+        # so it does not disturb the random rotation.
+        chosen = adhan_library.choose_for_prayer(prayer, record=False)
+        return adhan_library.library_path(chosen) or (AUDIO_DIR / filename).resolve()
     return (AUDIO_DIR / filename).resolve()
+
+
+def _library_response() -> dict:
+    return {
+        "adhans": adhan_library.list_adhans(),
+        "selection": adhan_library.get_selection(),
+        "storage": adhan_library.storage_status(),
+        "explicit_audio_url": bool(os.getenv("ADHAN_AUDIO_URL")),
+    }
+
+
+def _library_error(exc: LibraryError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+@app.get("/api/adhans")
+def list_adhans() -> dict:
+    return _library_response()
+
+
+@app.post("/api/adhans")
+async def upload_adhan(request: Request, name: str = "") -> dict:
+    try:
+        declared_length = int(request.headers.get("content-length", "0"))
+    except ValueError:
+        declared_length = 0
+    try:
+        adhan_library.check_upload_size(declared_length)
+        content = await request.body()
+        entry = adhan_library.save_upload(content, name)
+    except LibraryError as exc:
+        raise _library_error(exc) from exc
+    return {"status": "saved", "adhan": entry, **_library_response()}
+
+
+@app.patch("/api/adhans/{filename}")
+def update_adhan(filename: str, payload: AdhanUpdate) -> dict:
+    try:
+        adhan_library.update_adhan(filename, payload.name, payload.rotation)
+    except LibraryError as exc:
+        raise _library_error(exc) from exc
+    return _library_response()
+
+
+@app.delete("/api/adhans/{filename}")
+def delete_adhan(filename: str) -> dict:
+    try:
+        adhan_library.delete_adhan(filename)
+    except LibraryError as exc:
+        raise _library_error(exc) from exc
+    return _library_response()
+
+
+@app.put("/api/adhans/selection")
+def update_adhan_selection(payload: AdhanSelectionUpdate) -> dict:
+    try:
+        adhan_library.set_selection(payload.fajr, payload.others)
+    except LibraryError as exc:
+        raise _library_error(exc) from exc
+    return _library_response()
 
 
 @app.post("/api/audio/takbeer")
@@ -519,7 +616,7 @@ async def upload_takbeer(request: Request) -> dict:
 @app.head("/audio/{filename}")
 def audio(filename: str, request: Request):
     path = _audio_path(filename)
-    allowed_parent = path.parent in {AUDIO_DIR, DATA_DIR}
+    allowed_parent = path.parent in {AUDIO_DIR, DATA_DIR, adhan_library.LIBRARY_DIR}
     if not allowed_parent or path.suffix.lower() != ".mp3" or not path.exists():
         raise HTTPException(status_code=404, detail="Audio file not found")
 
@@ -778,17 +875,13 @@ def update_jobs(request: UpdateRequest) -> dict:
         
         # 2. Perform the crontab update. Also refresh the trigger command so
         # manual time changes cannot preserve a stale audio URL.
-        jobs = manager.update_jobs(
-            [
-                {
-                    **job.model_dump(),
-                    "audio_url": default_audio_url(),
-                    "volume": DEFAULT_VOLUME,
-                    "command": trigger_command(default_audio_url(), DEFAULT_VOLUME),
-                }
-                for job in request.jobs
-            ]
-        )
+        updates = []
+        for job in request.jobs:
+            audio_url, volume, command = _job_command_for(id_to_label.get(job.id))
+            updates.append(
+                {**job.model_dump(), "audio_url": audio_url, "volume": volume, "command": command}
+            )
+        jobs = manager.update_jobs(updates)
         
         # 3. Apply overrides using the label captured before the ID changed
         for update in request.jobs:

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/stat.h>
 
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
@@ -22,6 +23,7 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_random.h"
 #include "esp_sntp.h"
 #include "esp_vfs_fat.h"
 #include "esp_wifi.h"
@@ -37,6 +39,7 @@
 #include "sdmmc_cmd.h"
 #include "wear_levelling.h"
 
+#include "adhan_library.h"
 #include "audio_storage.h"
 #include "battery_monitor.h"
 #include "board_config.h"
@@ -386,9 +389,14 @@ static void configure_audio_output(int sample_rate) {
     ESP_LOGI(TAG, "Audio output configured for %d Hz stereo", sample_rate);
 }
 
-static const char *audio_track_path(audio_track_t track) {
-    return track == AUDIO_TRACK_EID_TAKBEER
-        ? TAKBEER_AUDIO_PATH : ADHAN_AUDIO_PATH;
+static void audio_track_path(audio_track_t track, char *path, size_t size) {
+    if (track == AUDIO_TRACK_EID_TAKBEER) {
+        strlcpy(path, TAKBEER_AUDIO_PATH, size);
+    } else {
+        /* The adhan prepared for this prayer, from the SD card library or
+         * the built-in recording. */
+        adhan_library_current_path(path, size);
+    }
 }
 
 static const char *audio_track_title(audio_track_t track) {
@@ -400,7 +408,8 @@ static void play_audio_from_storage(audio_track_t track) {
         ESP_LOGW(TAG, "Audio playback is already active");
         return;
     }
-    const char *path = audio_track_path(track);
+    char path[ADHAN_LIBRARY_PATH_MAX];
+    audio_track_path(track, path, sizeof(path));
     FILE *file = fopen(path, "rb");
     if (file == NULL) {
         xSemaphoreGive(audio_mutex);
@@ -546,6 +555,21 @@ static bool current_media_url(
         url, url_size, "http://%s/audio/%s.mp3", address,
         track == AUDIO_TRACK_EID_TAKBEER ? "takbeer" : "adhan");
     return written > 0 && (size_t)written < url_size;
+}
+
+/* True while audio is being started or played on the attached speaker. */
+static bool playback_busy(void) {
+    if (xSemaphoreTake(playback_mutex, 0) != pdTRUE) return true;
+    xSemaphoreGive(playback_mutex);
+    if (xSemaphoreTake(audio_mutex, 0) != pdTRUE) return true;
+    xSemaphoreGive(audio_mutex);
+    return false;
+}
+
+/* Also true for the window in which a network speaker may still be
+ * fetching the recording. */
+static bool playback_active(void) {
+    return time(NULL) < playback_guard_until || playback_busy();
 }
 
 static void play_audio(audio_track_t track) {
@@ -981,6 +1005,10 @@ static void probe_sd_card(void) {
         sd_mounted = true;
         ESP_LOGI(TAG, "microSD mounted at /sdcard");
         sdmmc_card_print_info(stdout, card);
+        mkdir(ADHAN_LIBRARY_DIR, 0775);
+        remove(ADHAN_LIBRARY_UPLOAD_PATH);
+        ESP_LOGI(TAG, "Adhan library on the SD card: %d recording(s) available",
+            adhan_library_count());
         if (file_exists("/sdcard/adhan.mp3")) {
             if (storage_mounted && !adhan_audio_available) {
                 ESP_LOGI(TAG, "Importing /sdcard/adhan.mp3 into internal storage");
@@ -1012,7 +1040,9 @@ static void probe_sd_card(void) {
 }
 
 static void sd_retry_task(void *unused) {
-    while (!sd_mounted && (!adhan_audio_available || !takbeer_audio_available)) {
+    /* Keep looking for a card so one inserted later can hold the adhan
+     * library, not only the first-run recordings. */
+    while (!sd_mounted) {
         vTaskDelay(pdMS_TO_TICKS(30000));
         probe_sd_card();
     }
@@ -1046,7 +1076,8 @@ static void prayer_scheduler_task(void *unused) {
                 .latitude = settings.latitude,
                 .longitude = settings.longitude,
             };
-            if (adhan_audio_available && settings.location_configured && prayer_times_calculate(&local_now, &calculation, &times)) {
+            const bool adhan_ready = adhan_audio_available || adhan_library_count() > 0;
+            if (adhan_ready && settings.location_configured && prayer_times_calculate(&local_now, &calculation, &times)) {
                 prayer_times_apply_overrides(
                     &times,
                     settings.prayer_override_enabled,
@@ -1056,7 +1087,14 @@ static void prayer_scheduler_task(void *unused) {
                     const int minutes_late = minute - prayer_minute;
                     if (settings.enabled[index] && fired[index] != prayer_minute && minutes_late >= 0 && minutes_late <= 2) {
                         fired[index] = prayer_minute;
-                        ESP_LOGI(TAG, "Scheduled %s adhan", prayer_time_name(prayer_indexes[index]));
+                        char recording[ADHAN_LIBRARY_NAME_MAX] = "";
+                        if (!playback_busy()) {
+                            adhan_library_prepare_for_prayer(index, esp_random());
+                            adhan_library_current_name(recording, sizeof(recording));
+                        }
+                        ESP_LOGI(TAG, "Scheduled %s adhan (%s)",
+                            prayer_time_name(prayer_indexes[index]),
+                            recording[0] != '\0' ? recording : "playback busy");
 #ifdef ADHAN_ENABLE_VOICE_COMMANDS
                         voice_request_audio(AUDIO_TRACK_ADHAN);
 #else
@@ -1122,13 +1160,14 @@ static void probe_wifi(void) {
     ESP_LOGI(TAG, "Dashboard address: http://%s.local",
         settings.device_hostname);
     web_server_start(
-        &settings, &storage_mounted, &adhan_audio_available,
+        &settings, &storage_mounted, &sd_mounted, &adhan_audio_available,
         &takbeer_audio_available,
 #ifdef ADHAN_ENABLE_VOICE_COMMANDS
-        voice_request_audio
+        voice_request_audio,
 #else
-        play_audio
+        play_audio,
 #endif
+        playback_active
     );
 }
 
@@ -1167,13 +1206,19 @@ void app_main(void) {
     init_audio();
     ESP_ERROR_CHECK(esp_codec_dev_set_out_vol(audio, settings.volume));
     mount_internal_storage();
+    const adhan_library_paths_t library_paths = {
+        .library_dir = ADHAN_LIBRARY_DIR,
+        .builtin_path = ADHAN_AUDIO_PATH,
+        .config_path = ADHAN_LIBRARY_CONFIG_PATH,
+    };
+    adhan_library_init(&library_paths);
     probe_sd_card();
 #ifdef ADHAN_ENABLE_VOICE_COMMANDS
     ESP_ERROR_CHECK(xTaskCreatePinnedToCore(
         voice_playback_task, "voice_playback", 8192, NULL, 4,
         &voice_playback_task_handle, 1) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 #endif
-    if (!sd_mounted && (!adhan_audio_available || !takbeer_audio_available)) {
+    if (!sd_mounted) {
         xTaskCreate(sd_retry_task, "sd_retry", 4096, NULL, 2, NULL);
     }
     probe_wifi();

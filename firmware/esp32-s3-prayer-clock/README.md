@@ -57,6 +57,9 @@ normal OTA updates.
   preserved by future updates.
 - Automatic one-time import of `/sdcard/adhan.mp3` or `/sdcard/takbeer.mp3`
   when the corresponding internal recording is empty.
+- An adhan library on the microSD card: upload several adhans, pick a
+  dedicated Fajr adhan, and either fix one recording or choose one at random
+  for Dhuhr to Isha.
 - Wi-Fi reconnect, optional SD import, NVS recovery, and BOOT-button factory setup reset.
 
 The ES3N28P has no touch panel. The board silkscreen is shared with the touch
@@ -219,6 +222,27 @@ optional: when either internal file is missing, the firmware imports
 `/sdcard/adhan.mp3` or `/sdcard/takbeer.mp3` from an inserted FAT32 card and
 keeps the card's copy as a backup. The card can be removed after import.
 
+### Adhan library on the microSD card
+
+Internal storage only ever holds the built-in adhan and the Eid takbeer, so it
+cannot fill up. Extra adhans live in `/adhans` on a FAT32 microSD card. Add
+them from **Audio Recordings** in the dashboard (MP3 up to 20 MB each, up to 40
+recordings, with 1 MB of the card kept free), or copy `.mp3` files into an
+`adhans` folder on the card from a computer. Long file names are supported.
+
+- **Fajr adhan** plays at Fajr. Choose a recording with the Fajr phrase.
+- **Dhuhr to Isha** is either one fixed recording or **Random from the
+  rotation**. A random choice never repeats the previous random pick. It
+  leaves out the Fajr recording, and any recording whose **Random** box is
+  unticked. The built-in adhan can be left out in the same way.
+- Choices are saved in internal storage (`/storage/adhanlib.cfg`), so they
+  survive restarts and firmware updates.
+- The recording is chosen when an adhan starts and stays fixed while a Cast or
+  DLNA speaker streams `/audio/adhan.mp3`.
+- If the card is removed, or a chosen file is missing, the clock plays the
+  built-in adhan. Deleting a recording switches any prayer that used it back to
+  the built-in adhan.
+
 Hold BOOT for three seconds during startup to clear saved setup. If home Wi-Fi
 cannot be reached for 20 seconds, the recovery setup network is enabled without
 erasing settings.
@@ -257,11 +281,19 @@ cc -std=c11 -I main tests/battery_status_host_test.c main/battery_status.c -o /t
 /tmp/adhancron-battery-test
 ```
 
+The adhan library selection, rotation and fallback logic can be checked without ESP-IDF:
+
+```bash
+cc -std=c11 -D_DEFAULT_SOURCE -I main tests/adhan_library_host_test.c main/adhan_library.c -o /tmp/adhancron-library-test
+/tmp/adhancron-library-test
+```
+
 The embedded web assets have a lightweight host-side structure and size check:
 
 ```bash
 python3 -m unittest tests/web_assets_host_test.py -v
 node --check main/web/app.js
+node --check main/web/library.js
 ```
 
 For Google Cast playback, the ESP32 discovers compatible receivers with mDNS,

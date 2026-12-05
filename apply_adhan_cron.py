@@ -11,9 +11,9 @@ from adhan_config import (
     PRAYER_ORDER,
     PRAYER_TIMES_FILE,
     STATUS_FILE,
-    default_audio_url,
     trigger_command,
 )
+from adhan_library import prayer_audio_url
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "adhan_web_ui"))
 from cron_manager import AdhanCronManager, CronError, create_runtime_manager  # noqa: E402
@@ -67,7 +67,7 @@ def _seed_jobs(manager: AdhanCronManager, day_times: dict[str, str]) -> None:
         additions.extend(
             [
                 f"# [Adhan: {label}]",
-                f"{int(minute)} {int(hour)} * * * {trigger_command(volume=DEFAULT_VOLUME)}",
+                f"{int(minute)} {int(hour)} * * * {trigger_command(prayer_audio_url(label), DEFAULT_VOLUME)}",
             ]
         )
 
@@ -95,7 +95,6 @@ def apply_updates(now: datetime | None = None) -> int:
 
     manager = create_runtime_manager(PRAYER_TIMES_FILE.parent)
     _seed_jobs(manager, day_times)
-    current_audio_url = default_audio_url()
     overrides = _load_overrides()
     updates = []
     messages = []
@@ -110,6 +109,7 @@ def apply_updates(now: datetime | None = None) -> int:
             messages.append(f"No {prayer_name} time in today's prayer data")
             continue
 
+        current_audio_url = prayer_audio_url(prayer_name)
         command_changed = job.audio_url != current_audio_url or job.volume != DEFAULT_VOLUME
         if overrides.get(prayer_name):
             if command_changed:

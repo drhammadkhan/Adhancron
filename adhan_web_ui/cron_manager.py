@@ -7,7 +7,7 @@ import re
 import subprocess
 import threading
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 LABEL_PATTERN = re.compile(r"^\s*#\s*\[Adhan:\s*(?P<label>[^\]]+)\]\s*$")
 CRON_PATTERN = re.compile(
@@ -188,6 +188,30 @@ class AdhanCronManager:
                 if job.audio_url == audio_url and job.volume == volume:
                     continue
                 self._update_trigger_args(job, audio_url, volume)
+                changed = True
+            if changed:
+                self.backend.write(self._serialize(lines))
+            return [line for line in lines if isinstance(line, AdhanJob)]
+
+    def update_job_commands_by_label(
+        self,
+        build: Callable[[str | None], tuple[str, str, str]],
+    ) -> list[AdhanJob]:
+        """Rewrite each job's trigger command from its prayer label.
+
+        ``build(label)`` returns ``(audio_url, volume, command)``; jobs whose
+        command already matches are left untouched.
+        """
+        with self._lock:
+            lines = self._parse_lines(self.backend.read())
+            changed = self._ensure_labels(lines)
+            for job in (line for line in lines if isinstance(line, AdhanJob)):
+                audio_url, volume, command = build(job.label)
+                if job.command == command:
+                    continue
+                job.command = command
+                job.audio_url = audio_url
+                job.volume = volume
                 changed = True
             if changed:
                 self.backend.write(self._serialize(lines))

@@ -80,6 +80,27 @@ class WebAssetsTest(unittest.TestCase):
         self.assertIn("syncPrayerOverride", script)
         self.assertIn("prayer.custom", script)
 
+    def test_adhan_library_controls_are_wired(self):
+        ids = set(parse_page("index.html").ids)
+        for element in (
+            "adhan-library", "library-fajr", "library-others",
+            "library-list", "library-storage", "library-audio",
+            "library-upload", "library-notice",
+        ):
+            self.assertIn(element, ids)
+        script = (WEB / "library.js").read_text()
+        for endpoint in (
+            "/api/adhans", "/api/adhans/select", "/api/adhans/rotation",
+            "/api/adhans/delete", "/api/play?name=",
+        ):
+            self.assertIn(endpoint, script)
+        # Library controls save immediately, so they must not raise the
+        # settings form's unsaved-changes dock.
+        self.assertIn("stopPropagation", script)
+        cmake = (ROOT / "main" / "CMakeLists.txt").read_text()
+        self.assertIn("web/library.js", cmake)
+        self.assertIn("adhan_library.c", cmake)
+
     def test_mobile_save_dock_is_viewport_centred(self):
         css = (WEB / "app.css").read_text()
         self.assertIn(".save-dock {", css)

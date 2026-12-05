@@ -369,6 +369,11 @@ Environment variables:
 | `ADHAN_VOLUME` | Playback volume, `0.0` to `1.0` | `0.8` |
 | `ADHAN_AUDIO_FILE` | Audio file served from `/audio` | `adhan_final.mp3` |
 | `ADHAN_TAKBEER_FILE` | Bundled Eid takbeer filename | `eid_takbeer.mp3` |
+| `ADHAN_AUDIO_URL` | One external adhan URL for every prayer; bypasses the adhan library | empty |
+| `ADHAN_MAX_UPLOAD_MB` | Largest adhan MP3 the library accepts | `15` |
+| `ADHAN_LIBRARY_MAX_MB` | Total space uploaded adhans may use | `250` |
+| `ADHAN_LIBRARY_MAX_FILES` | Most uploaded adhans kept at once | `40` |
+| `ADHAN_MIN_FREE_MB` | Disk space always left free when accepting uploads | `100` |
 | `ADHAN_LATITUDE` | Home latitude when not saved through the web UI | empty |
 | `ADHAN_LONGITUDE` | Home longitude when not saved through the web UI | empty |
 | `ADHAN_USE_ANNOUNCE` | Use Home Assistant `announce: true` playback first | `true` |
@@ -392,6 +397,8 @@ The `/data` volume contains:
 | `eid_takbeer.log` | Docker Eid scheduler and playback output |
 | `eid_takbeer_state.json` | Last claimed Eid slot, preventing duplicates |
 | `eid_takbeer.mp3` | Optional user replacement for the bundled takbeer |
+| `adhans/` | Uploaded adhan recordings |
+| `adhan_library.json` | Adhan names, Fajr and other-prayer choices, random rotation |
 | `adhan_access.log` | Audio endpoint access logs from speakers/Cast devices |
 | `adhan_update.log` | Daily updater output |
 | `adhan_settings.json` | Saved Home Assistant settings and token |
@@ -400,6 +407,31 @@ The `/data` volume contains:
 | `prayer_times.json` | Locally calculated timetable for the saved location |
 
 Do not commit files from `/data`. They may contain local configuration or secrets.
+
+## Adhan Recordings
+
+**Settings → Adhan recordings** manages several adhans on every server edition
+(Docker, CasaOS, Raspberry Pi and desktop):
+
+- Add MP3s (up to 15 MB each). They are stored in `/data/adhans`. The
+  bundled `adhan_final.mp3` is always available and cannot be deleted.
+- **Fajr adhan** plays at Fajr only.
+- **Dhuhr, Asr, Maghrib and Isha** play one fixed recording or **Random from
+  rotation**. A random pick never repeats the previous random pick. It leaves
+  out the Fajr recording, and any recording whose **In rotation** box is
+  unticked.
+- Uploads are refused once the library reaches its size or file limit, or
+  when the disk would drop below the reserved free space. The panel shows
+  space used and available. Delete a recording to make room; any prayer that
+  used it switches back to the bundled adhan.
+- **Play** next to a recording tests it on the configured speaker. The main
+  **Test Adhan** button plays what Dhuhr to Isha would play.
+
+Each prayer's scheduled job carries a stable per-prayer address such as
+`/audio/prayer-Fajr.mp3`. `trigger_ha.py` swaps it for the chosen recording
+when the adhan starts, so the choice is made once per adhan. Speakers that
+fetch the file in several byte ranges always get the same recording. With
+the default settings every prayer plays the bundled adhan, as before.
 
 ## Audio Serving
 

@@ -100,6 +100,34 @@ class CronManagerTests(unittest.TestCase):
         finally:
             tempdir.cleanup()
 
+    def test_update_job_commands_by_label_gives_each_prayer_its_own_url(self):
+        manager, path, tempdir = self.make_manager(
+            """
+            # [Adhan: Fajr]
+            12 5 * * * cd /app && python3 /app/trigger_ha.py http://host/audio/adhan_final.mp3 0.8
+            # [Adhan: Isha]
+            21 21 * * * cd /app && python3 /app/trigger_ha.py http://host/audio/adhan_final.mp3 0.8
+            """
+        )
+        try:
+            def build(label):
+                url = f"http://host/audio/prayer-{label}.mp3"
+                return url, "0.8", f"cd /app && python3 /app/trigger_ha.py {url} 0.8"
+
+            jobs = manager.update_job_commands_by_label(build)
+            self.assertEqual(
+                {job.label: job.audio_url for job in jobs},
+                {
+                    "Fajr": "http://host/audio/prayer-Fajr.mp3",
+                    "Isha": "http://host/audio/prayer-Isha.mp3",
+                },
+            )
+            saved = path.read_text(encoding="utf-8")
+            self.assertIn("12 5 * * * cd /app && python3 /app/trigger_ha.py http://host/audio/prayer-Fajr.mp3 0.8", saved)
+            self.assertNotIn("adhan_final.mp3", saved)
+        finally:
+            tempdir.cleanup()
+
     def test_update_all_job_commands_can_replace_full_command(self):
         manager, path, tempdir = self.make_manager(
             """

@@ -201,9 +201,18 @@
         </details>
 
         <details class="settings-panel">
-          <summary><span class="summary-icon audio-icon" aria-hidden="true"></span><span><strong>Audio Recordings</strong><small>Replace the adhan or takbeer MP3</small></span><span class="chevron"></span></summary>
+          <summary><span class="summary-icon audio-icon" aria-hidden="true"></span><span><strong>Audio Recordings</strong><small>Adhan library, Fajr adhan and takbeer</small></span><span class="chevron"></span></summary>
           <div class="panel-content">
-            <div class="upload-row"><div><strong>Adhan recording</strong><p id="adhan-audio-status" class="field-note"></p></div><label class="file-button">Choose MP3<input id="adhan-audio" type="file" accept="audio/mpeg,.mp3"></label><button class="button button-secondary compact" type="button" data-upload="adhan">Upload</button></div>
+            <div id="adhan-library">
+              <p class="field-note">Keep extra adhans on the microSD card so internal storage never fills. Choose one for Fajr, and one or Random for the other prayers. Untick a recording to keep it out of the random choice.</p>
+              <div class="field-grid"><label>Fajr adhan<select id="library-fajr"></select></label><label>Dhuhr to Isha<select id="library-others"></select></label></div>
+              <div id="library-list"></div>
+              <p id="library-storage" class="field-note"></p>
+              <div class="upload-row"><div><strong>Add to SD card</strong><p class="field-note">MP3 up to 20 MB. You can also copy MP3s into an adhans folder on the card.</p></div><label class="file-button">Choose MP3<input id="library-audio" type="file" accept="audio/mpeg,.mp3"></label><button class="button button-secondary compact" type="button" id="library-upload">Upload</button></div>
+              <p id="library-notice" class="notice hidden" role="status"></p>
+            </div>
+            <div class="divider"></div>
+            <div class="upload-row"><div><strong>Built-in adhan</strong><p id="adhan-audio-status" class="field-note"></p></div><label class="file-button">Choose MP3<input id="adhan-audio" type="file" accept="audio/mpeg,.mp3"></label><button class="button button-secondary compact" type="button" data-upload="adhan">Upload</button></div>
             <p id="adhan-upload" class="notice hidden" role="status"></p>
             <div class="divider"></div>
             <div class="upload-row"><div><strong>Eid takbeer recording</strong><p id="takbeer-audio-status" class="field-note"></p></div><label class="file-button">Choose MP3<input id="takbeer-audio" type="file" accept="audio/mpeg,.mp3"></label><button class="button button-secondary compact" type="button" data-upload="takbeer">Upload</button></div>

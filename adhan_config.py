@@ -44,9 +44,11 @@ def saved_setting(name: str) -> str:
 
 
 def audio_url_for(filename: str, request_base_url: str = "") -> str:
-    explicit_url = os.getenv(
-        "ADHAN_AUDIO_URL" if filename == DEFAULT_AUDIO_FILE else "ADHAN_TAKBEER_URL"
-    )
+    explicit_env = {
+        DEFAULT_AUDIO_FILE: "ADHAN_AUDIO_URL",
+        DEFAULT_TAKBEER_FILE: "ADHAN_TAKBEER_URL",
+    }.get(filename)
+    explicit_url = os.getenv(explicit_env) if explicit_env else ""
     if explicit_url:
         return explicit_url
     if ADHAN_AUDIO_BASE_URL:

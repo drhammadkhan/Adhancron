@@ -156,7 +156,8 @@ def _attached_audio_path(media_url: str) -> Path:
         raise RuntimeError("The attached-speaker audio file is invalid")
     app_dir = Path(os.getenv("ADHAN_APP_DIR", Path(__file__).resolve().parent))
     data_dir = Path(os.getenv("ADHAN_DATA_DIR", app_dir / "data"))
-    for candidate in (data_dir / filename, app_dir / filename):
+    library_dir = Path(os.getenv("ADHAN_LIBRARY_DIR", data_dir / "adhans"))
+    for candidate in (library_dir / filename, data_dir / filename, app_dir / filename):
         if candidate.is_file():
             return candidate
     raise RuntimeError(f"Audio file not found for attached playback: {filename}")
@@ -283,6 +284,14 @@ def _trigger_google_cast(media_url: str, volume: float) -> None:
 
 
 def trigger(media_url: str, volume: float = 0.8) -> None:
+    from adhan_library import resolve_media_url
+
+    # Scheduled jobs carry a per-prayer placeholder (".../prayer-Fajr.mp3");
+    # pick the concrete recording now, once per adhan.
+    resolved_url = resolve_media_url(media_url)
+    if resolved_url != media_url:
+        _log(f"Adhan library: {media_url} -> {resolved_url}")
+        media_url = resolved_url
     playback_method = _playback_method()
     if playback_method == PLAYBACK_METHOD_ATTACHED:
         _log(

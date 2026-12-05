@@ -299,6 +299,21 @@
               </select>
             </label>
           </details>
+          <details id="adhanLibrarySection" class="rounded-lg border border-slate-200 bg-white/45 px-4 py-3">
+            <summary class="cursor-pointer text-sm font-medium text-slate-600">Adhan recordings</summary>
+            <p class="mt-3 text-sm text-slate-600">Upload several adhans, choose a dedicated recording for Fajr, and either fix one recording for the other prayers or pick one at random each time. Untick "In rotation" to keep a recording out of the random choice. The Fajr recording is never used for the random choice unless it is the only one.</p>
+            <p id="adhanLibraryNotice" class="mt-2 hidden text-sm text-warning">ADHAN_AUDIO_URL is set on this installation, so scheduled adhans play that URL and these choices are not used.</p>
+            <div class="mt-3 grid gap-4 sm:grid-cols-2">
+              <label class="form-control"><span class="label-text text-sm font-medium">Fajr adhan</span><select id="fajrAdhanInput" class="select select-bordered mt-2 w-full bg-white/80"></select></label>
+              <label class="form-control"><span class="label-text text-sm font-medium">Dhuhr, Asr, Maghrib and Isha</span><select id="otherAdhanInput" class="select select-bordered mt-2 w-full bg-white/80"></select></label>
+            </div>
+            <ul id="adhanLibraryList" class="mt-4 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white/60"></ul>
+            <p id="adhanStorageStatus" class="mt-3 text-sm text-slate-500">Checking storage...</p>
+            <div class="mt-3 rounded-lg border border-slate-200 bg-white/60 p-4">
+              <input id="adhanUploadInput" type="file" accept="audio/mpeg,.mp3" class="file-input file-input-bordered w-full" />
+              <button id="uploadAdhanBtn" type="button" class="btn btn-outline btn-success mt-3 w-full sm:w-auto">Add adhan recording</button>
+            </div>
+          </details>
           <details class="rounded-lg border border-slate-200 bg-white/45 px-4 py-3">
             <summary class="cursor-pointer text-sm font-medium text-slate-600">Eid days and takbeer</summary>
             <p class="mt-3 text-sm text-slate-600">Choose the locally observed dates for Eid al-Fitr and Eid al-Adha. On either day, Adhancron keeps the normal prayer adhans and additionally repeats the separate takbeer recording during the selected window.</p>

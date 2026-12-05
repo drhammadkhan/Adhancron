@@ -35,7 +35,8 @@ class DesktopScheduler:
             self._stop.wait(self.interval_seconds)
 
     def _tick(self) -> None:
-        from adhan_config import DEFAULT_VOLUME, default_audio_url
+        from adhan_config import DEFAULT_VOLUME
+        from adhan_library import prayer_audio_url
         from adhan_web_ui.app import manager
         from apply_adhan_cron import apply_updates
         from generate_prayer_times import generate_configured_times
@@ -69,7 +70,7 @@ class DesktopScheduler:
             self._fired.add(key)
             threading.Thread(
                 target=trigger,
-                args=(default_audio_url(), float(DEFAULT_VOLUME)),
+                args=(prayer_audio_url(job.label), float(DEFAULT_VOLUME)),
                 name=f"adhan-{job.label}",
                 daemon=True,
             ).start()

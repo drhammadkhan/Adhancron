@@ -13,6 +13,10 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <sys/stat.h>
+
+#include "esp_random.h"
+#include "adhan_library.h"
 #include "audio_storage.h"
 #include "battery_monitor.h"
 #include "cast_sender.h"
@@ -27,13 +31,16 @@ static adhan_settings_t *current_settings;
 static bool *storage_mounted;
 static bool *adhan_audio_available;
 static bool *takbeer_audio_available;
+static bool *sd_card_mounted;
 static web_play_callback_t play_audio;
+static web_playback_active_t playback_active;
 
 extern const uint8_t web_index_html_start[] asm("_binary_index_html_start");
 extern const uint8_t web_wifi_html_start[] asm("_binary_wifi_html_start");
 extern const uint8_t web_location_html_start[] asm("_binary_location_html_start");
 extern const uint8_t web_app_css_start[] asm("_binary_app_css_start");
 extern const uint8_t web_app_js_start[] asm("_binary_app_js_start");
+extern const uint8_t web_library_js_start[] asm("_binary_library_js_start");
 
 static void restart_task(void *unused) {
     vTaskDelay(pdMS_TO_TICKS(1200));
@@ -69,7 +76,13 @@ static esp_err_t stylesheet_handler(httpd_req_t *request) {
 static esp_err_t script_handler(httpd_req_t *request) {
     httpd_resp_set_type(request, "application/javascript");
     httpd_resp_set_hdr(request, "Cache-Control", "no-cache");
-    return httpd_resp_sendstr(request, (const char *)web_app_js_start);
+    /* /ui.js is app.js followed by the adhan library script. */
+    if (httpd_resp_send_chunk(request, (const char *)web_app_js_start, HTTPD_RESP_USE_STRLEN) != ESP_OK ||
+            httpd_resp_send_chunk(request, "\n", 1) != ESP_OK ||
+            httpd_resp_send_chunk(request, (const char *)web_library_js_start, HTTPD_RESP_USE_STRLEN) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    return httpd_resp_send_chunk(request, NULL, 0);
 }
 
 static void timezone_for_location(adhan_settings_t *settings) {
@@ -836,13 +849,36 @@ static void play_task(void *argument) {
     play_audio((audio_track_t)(intptr_t)argument);
     vTaskDelete(NULL);
 }
+static bool query_value(httpd_req_t *request, const char *key, char *value, size_t size) {
+    char query[256];
+    value[0] = '\0';
+    if (httpd_req_get_url_query_str(request, query, sizeof(query)) != ESP_OK) return false;
+    get_value(query, key, value, size);
+    return value[0] != '\0';
+}
+
 static esp_err_t play_handler(httpd_req_t *request) {
     const bool takbeer = strstr(request->uri, "takbeer") != NULL;
-    bool *available = takbeer ? takbeer_audio_available : adhan_audio_available;
-    if (!available || !*available || play_audio == NULL) {
-        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
-            takbeer ? "No Eid takbeer MP3 in internal storage" :
-                "No adhan MP3 in internal storage");
+    if (takbeer) {
+        if (!takbeer_audio_available || !*takbeer_audio_available || play_audio == NULL) {
+            return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
+                "No Eid takbeer MP3 in internal storage");
+        }
+    } else {
+        char name[ADHAN_LIBRARY_NAME_MAX];
+        if (play_audio == NULL || adhan_library_count() == 0) {
+            return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
+                "No adhan MP3 in internal storage or on the SD card");
+        }
+        if (query_value(request, "name", name, sizeof(name))) {
+            if (!adhan_library_prepare(name)) {
+                return httpd_resp_send_err(request, HTTPD_404_NOT_FOUND,
+                    "That adhan recording is no longer available");
+            }
+        } else {
+            /* The general test plays what Dhuhr to Isha would play. */
+            adhan_library_prepare_for_prayer(1, esp_random());
+        }
     }
     const audio_track_t track = takbeer
         ? AUDIO_TRACK_EID_TAKBEER : AUDIO_TRACK_ADHAN;
@@ -913,6 +949,211 @@ static esp_err_t audio_upload_handler(httpd_req_t *request) {
             "Adhan saved to internal storage.");
 }
 
+static bool receive_form(httpd_req_t *request, char *body, size_t size) {
+    if (request->content_len >= size) return false;
+    size_t received = 0;
+    while (received < request->content_len) {
+        const int count = httpd_req_recv(request, body + received, request->content_len - received);
+        if (count <= 0) return false;
+        received += (size_t)count;
+    }
+    body[received] = '\0';
+    return true;
+}
+
+static bool sd_ready(void) {
+    return sd_card_mounted != NULL && *sd_card_mounted;
+}
+
+static esp_err_t library_list_handler(httpd_req_t *request) {
+    const int capacity = ADHAN_LIBRARY_MAX_FILES + 1;
+    adhan_library_entry_t *entries = calloc(capacity, sizeof(*entries));
+    const size_t json_capacity = 1024 + (size_t)capacity * (ADHAN_LIBRARY_NAME_MAX * 2 + 64);
+    char *json = malloc(json_capacity);
+    if (entries == NULL || json == NULL) {
+        free(entries);
+        free(json);
+        return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, "Not enough memory");
+    }
+    const int count = adhan_library_list(entries, capacity);
+    char fajr[ADHAN_LIBRARY_NAME_MAX];
+    char others[ADHAN_LIBRARY_NAME_MAX];
+    adhan_library_get_selection(fajr, others);
+    uint64_t total_bytes = 0;
+    uint64_t free_bytes = 0;
+    if (sd_ready()) esp_vfs_fat_info(ADHAN_SD_BASE_PATH, &total_bytes, &free_bytes);
+    size_t length = 0;
+    bool ok = true;
+    int written = snprintf(json, json_capacity,
+        "{\"sd_mounted\":%s,\"sd_total\":%llu,\"sd_free\":%llu,"
+        "\"max_files\":%d,\"max_upload\":%d,\"fajr\":",
+        sd_ready() ? "true" : "false",
+        (unsigned long long)total_bytes, (unsigned long long)free_bytes,
+        ADHAN_LIBRARY_MAX_FILES, ADHAN_LIBRARY_MAX_UPLOAD_BYTES);
+    ok = written > 0 && (size_t)written < json_capacity;
+    if (ok) length = (size_t)written;
+    ok = ok && append_json_string(json, json_capacity, &length, (const uint8_t *)fajr);
+    if (ok) { strlcpy(json + length, ",\"others\":", json_capacity - length); length += strlen(json + length); }
+    ok = ok && append_json_string(json, json_capacity, &length, (const uint8_t *)others);
+    if (ok) { strlcpy(json + length, ",\"files\":[", json_capacity - length); length += strlen(json + length); }
+    for (int index = 0; ok && index < count; index++) {
+        written = snprintf(json + length, json_capacity - length, "%s{\"name\":", index ? "," : "");
+        ok = written > 0 && (size_t)written < json_capacity - length;
+        if (ok) length += (size_t)written;
+        ok = ok && append_json_string(json, json_capacity, &length, (const uint8_t *)entries[index].name);
+        if (!ok) break;
+        written = snprintf(json + length, json_capacity - length,
+            ",\"size\":%ld,\"builtin\":%s,\"rotation\":%s}",
+            entries[index].size, entries[index].builtin ? "true" : "false",
+            entries[index].rotation ? "true" : "false");
+        ok = written > 0 && (size_t)written < json_capacity - length;
+        if (ok) length += (size_t)written;
+    }
+    ok = ok && length + 3 < json_capacity;
+    if (ok) memcpy(json + length, "]}", 3);
+    free(entries);
+    esp_err_t result;
+    if (ok) {
+        httpd_resp_set_type(request, "application/json");
+        httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+        result = httpd_resp_sendstr(request, json);
+    } else {
+        result = httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not list adhan recordings");
+    }
+    free(json);
+    return result;
+}
+
+static esp_err_t send_storage_full(httpd_req_t *request, const char *message) {
+    httpd_resp_set_status(request, "507 Insufficient Storage");
+    return httpd_resp_sendstr(request, message);
+}
+
+static esp_err_t library_upload_handler(httpd_req_t *request) {
+    if (!sd_ready()) return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Insert a microSD card to add adhan recordings");
+    if (request->content_len == 0 || request->content_len > ADHAN_LIBRARY_MAX_UPLOAD_BYTES) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Send an MP3 file under 20 MB");
+    }
+    char requested[128];
+    char name[ADHAN_LIBRARY_NAME_MAX];
+    query_value(request, "name", requested, sizeof(requested));
+    if (!adhan_library_sanitize_name(requested[0] ? requested : "Adhan.mp3", name, sizeof(name))) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Rename the MP3 with letters or numbers");
+    }
+    if (adhan_library_count() > ADHAN_LIBRARY_MAX_FILES) {
+        return send_storage_full(request, "The SD card library is full. Delete an adhan before adding another.");
+    }
+    uint64_t free_bytes = 0;
+    if (esp_vfs_fat_info(ADHAN_SD_BASE_PATH, NULL, &free_bytes) != ESP_OK) {
+        return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not read the SD card capacity");
+    }
+    if ((uint64_t)request->content_len + ADHAN_LIBRARY_SD_RESERVE_BYTES > free_bytes) {
+        return send_storage_full(request, "Not enough free space on the SD card for this recording");
+    }
+    /* Never overwrite: "Name.mp3" becomes "Name (2).mp3" and so on. */
+    if (adhan_library_exists(name)) {
+        /* Leave room for " (99).mp3" inside ADHAN_LIBRARY_NAME_MAX. */
+        char stem[ADHAN_LIBRARY_NAME_MAX - 10];
+        const size_t stem_length = strlen(name) - 4;
+        strlcpy(stem, name, stem_length < sizeof(stem) ? stem_length + 1 : sizeof(stem));
+        for (int copy = 2; copy < 100 && adhan_library_exists(name); copy++) {
+            char candidate[ADHAN_LIBRARY_NAME_MAX + 16];
+            snprintf(candidate, sizeof(candidate), "%s (%d).mp3", stem, copy);
+            strlcpy(name, candidate, sizeof(name));
+        }
+        if (adhan_library_exists(name)) return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Rename the MP3 before uploading it");
+    }
+    mkdir(ADHAN_LIBRARY_DIR, 0775);
+    remove(ADHAN_LIBRARY_UPLOAD_PATH);
+    FILE *file = fopen(ADHAN_LIBRARY_UPLOAD_PATH, "wb");
+    if (file == NULL) return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not write to the SD card");
+    char *buffer = malloc(4096);
+    if (buffer == NULL) {
+        fclose(file);
+        remove(ADHAN_LIBRARY_UPLOAD_PATH);
+        return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, "Not enough memory");
+    }
+    size_t remaining = request->content_len;
+    bool first = true;
+    bool ok = true;
+    while (remaining > 0) {
+        const int count = httpd_req_recv(request, buffer, remaining > 4096 ? 4096 : remaining);
+        if (count == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (count <= 0) { ok = false; break; }
+        if (first) {
+            first = false;
+            const bool mp3 = (count >= 3 && memcmp(buffer, "ID3", 3) == 0) ||
+                (count >= 2 && (uint8_t)buffer[0] == 0xFF && ((uint8_t)buffer[1] & 0xE0) == 0xE0);
+            if (!mp3) {
+                free(buffer);
+                fclose(file);
+                remove(ADHAN_LIBRARY_UPLOAD_PATH);
+                return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "The uploaded file does not look like an MP3");
+            }
+        }
+        if (fwrite(buffer, 1, (size_t)count, file) != (size_t)count) { ok = false; break; }
+        remaining -= (size_t)count;
+    }
+    free(buffer);
+    if (fclose(file) != 0) ok = false;
+    char path[ADHAN_LIBRARY_PATH_MAX];
+    if (!ok || !adhan_library_entry_path(name, path, sizeof(path)) ||
+            rename(ADHAN_LIBRARY_UPLOAD_PATH, path) != 0) {
+        remove(ADHAN_LIBRARY_UPLOAD_PATH);
+        if (!ok && remaining > 0) return ESP_FAIL;
+        return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save the MP3 to the SD card");
+    }
+    adhan_library_added(name);
+    ESP_LOGI(TAG, "Saved %u-byte adhan %s to the SD card", (unsigned)request->content_len, name);
+    char message[ADHAN_LIBRARY_NAME_MAX + 32];
+    snprintf(message, sizeof(message), "Saved %s to the SD card.", name);
+    return httpd_resp_sendstr(request, message);
+}
+
+static esp_err_t library_select_handler(httpd_req_t *request) {
+    char body[256];
+    char fajr[ADHAN_LIBRARY_NAME_MAX];
+    char others[ADHAN_LIBRARY_NAME_MAX];
+    if (!receive_form(request, body, sizeof(body))) return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Choose an adhan recording");
+    get_value(body, "fajr", fajr, sizeof(fajr));
+    get_value(body, "others", others, sizeof(others));
+    if (!adhan_library_set_selection(fajr, others)) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "That adhan recording is no longer available");
+    }
+    return httpd_resp_sendstr(request, "Adhan choices saved.");
+}
+
+static esp_err_t library_rotation_handler(httpd_req_t *request) {
+    char name[ADHAN_LIBRARY_NAME_MAX];
+    char on[4];
+    query_value(request, "name", name, sizeof(name));
+    query_value(request, "on", on, sizeof(on));
+    const bool rotation = strcmp(on, "1") == 0;
+    if (!adhan_library_set_rotation(name, rotation)) {
+        return httpd_resp_send_err(request, HTTPD_404_NOT_FOUND, "That adhan recording is no longer available");
+    }
+    return httpd_resp_sendstr(request, rotation
+        ? "Included in the random choice." : "Left out of the random choice.");
+}
+
+static esp_err_t library_delete_handler(httpd_req_t *request) {
+    char name[ADHAN_LIBRARY_NAME_MAX];
+    char current[ADHAN_LIBRARY_NAME_MAX];
+    query_value(request, "name", name, sizeof(name));
+    adhan_library_current_name(current, sizeof(current));
+    if (strcmp(name, current) == 0) {
+        /* Not mid-adhan, so it is safe to release the recording. */
+        if (play_audio != NULL && playback_active != NULL && playback_active()) {
+            return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Wait for the adhan to finish before deleting it");
+        }
+        adhan_library_prepare(ADHAN_LIBRARY_BUILTIN);
+    }
+    if (!adhan_library_delete(name)) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Could not delete that recording");
+    }
+    return httpd_resp_sendstr(request, "Recording deleted. Any prayer using it now plays the built-in adhan.");
+}
+
 static bool send_all(httpd_req_t *request, const char *data, size_t length) {
     while (length > 0) {
         const int sent = httpd_send(request, data, length);
@@ -925,7 +1166,11 @@ static bool send_all(httpd_req_t *request, const char *data, size_t length) {
 
 static esp_err_t audio_file_handler(httpd_req_t *request) {
     const bool takbeer = strstr(request->uri, "takbeer") != NULL;
-    const char *path = takbeer ? TAKBEER_AUDIO_PATH : ADHAN_AUDIO_PATH;
+    char path[ADHAN_LIBRARY_PATH_MAX];
+    /* /audio/adhan.mp3 serves the recording prepared for the current adhan,
+     * which stays fixed while a speaker fetches it in byte ranges. */
+    if (takbeer) strlcpy(path, TAKBEER_AUDIO_PATH, sizeof(path));
+    else adhan_library_current_path(path, sizeof(path));
     const char *label = takbeer ? "Eid takbeer" : "Adhan";
     FILE *file = fopen(path, "rb");
     if (file == NULL) return httpd_resp_send_err(request, HTTPD_404_NOT_FOUND, "Audio not found");
@@ -993,9 +1238,9 @@ static esp_err_t audio_file_handler(httpd_req_t *request) {
     return remaining == 0 ? ESP_OK : ESP_FAIL;
 }
 
-void web_server_start(adhan_settings_t *settings, bool *storage_is_mounted, bool *adhan_available, bool *takbeer_available, web_play_callback_t play_callback) {
-    current_settings = settings; storage_mounted = storage_is_mounted; adhan_audio_available = adhan_available; takbeer_audio_available = takbeer_available; play_audio = play_callback;
-    httpd_handle_t server = NULL; httpd_config_t config = HTTPD_DEFAULT_CONFIG(); config.max_uri_handlers = 18; config.stack_size = 12288;
+void web_server_start(adhan_settings_t *settings, bool *storage_is_mounted, bool *sd_is_mounted, bool *adhan_available, bool *takbeer_available, web_play_callback_t play_callback, web_playback_active_t playback_active_callback) {
+    current_settings = settings; storage_mounted = storage_is_mounted; sd_card_mounted = sd_is_mounted; adhan_audio_available = adhan_available; takbeer_audio_available = takbeer_available; play_audio = play_callback; playback_active = playback_active_callback;
+    httpd_handle_t server = NULL; httpd_config_t config = HTTPD_DEFAULT_CONFIG(); config.max_uri_handlers = 24; config.stack_size = 12288;
     if (httpd_start(&server, &config) != ESP_OK) { ESP_LOGE(TAG, "Could not start web server"); return; }
     const httpd_uri_t root = {.uri = "/", .method = HTTP_GET, .handler = page_handler};
     const httpd_uri_t save = {.uri = "/api/settings", .method = HTTP_POST, .handler = settings_handler};
@@ -1014,6 +1259,12 @@ void web_server_start(adhan_settings_t *settings, bool *storage_is_mounted, bool
     const httpd_uri_t firmware_update = {.uri = "/api/update", .method = HTTP_POST, .handler = firmware_update_handler};
     const httpd_uri_t stylesheet = {.uri = "/ui.css", .method = HTTP_GET, .handler = stylesheet_handler};
     const httpd_uri_t script = {.uri = "/ui.js", .method = HTTP_GET, .handler = script_handler};
+    const httpd_uri_t library_list = {.uri = "/api/adhans", .method = HTTP_GET, .handler = library_list_handler};
+    const httpd_uri_t library_upload = {.uri = "/api/adhans", .method = HTTP_POST, .handler = library_upload_handler};
+    const httpd_uri_t library_select = {.uri = "/api/adhans/select", .method = HTTP_POST, .handler = library_select_handler};
+    const httpd_uri_t library_rotation = {.uri = "/api/adhans/rotation", .method = HTTP_POST, .handler = library_rotation_handler};
+    const httpd_uri_t library_delete = {.uri = "/api/adhans/delete", .method = HTTP_POST, .handler = library_delete_handler};
     httpd_register_uri_handler(server, &root); httpd_register_uri_handler(server, &save); httpd_register_uri_handler(server, &play); httpd_register_uri_handler(server, &play_takbeer); httpd_register_uri_handler(server, &upload); httpd_register_uri_handler(server, &upload_takbeer); httpd_register_uri_handler(server, &status); httpd_register_uri_handler(server, &location); httpd_register_uri_handler(server, &wifi); httpd_register_uri_handler(server, &audio_file); httpd_register_uri_handler(server, &takbeer_file); httpd_register_uri_handler(server, &networks); httpd_register_uri_handler(server, &cast_devices); httpd_register_uri_handler(server, &dlna_devices); httpd_register_uri_handler(server, &firmware_update); httpd_register_uri_handler(server, &stylesheet); httpd_register_uri_handler(server, &script);
+    httpd_register_uri_handler(server, &library_list); httpd_register_uri_handler(server, &library_upload); httpd_register_uri_handler(server, &library_select); httpd_register_uri_handler(server, &library_rotation); httpd_register_uri_handler(server, &library_delete);
     ESP_LOGI(TAG, "Web setup interface is ready");
 }

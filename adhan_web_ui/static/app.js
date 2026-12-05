@@ -636,6 +636,165 @@ async function uploadTakbeer() {
   }
 }
 
+const fajrAdhanInput = document.getElementById("fajrAdhanInput");
+const otherAdhanInput = document.getElementById("otherAdhanInput");
+const adhanLibraryList = document.getElementById("adhanLibraryList");
+const adhanStorageStatus = document.getElementById("adhanStorageStatus");
+const adhanUploadInput = document.getElementById("adhanUploadInput");
+const uploadAdhanBtn = document.getElementById("uploadAdhanBtn");
+const adhanLibraryNotice = document.getElementById("adhanLibraryNotice");
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return "";
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+async function adhanLibraryRequest(url, options = {}) {
+  const response = await fetch(url, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || "The adhan library request failed");
+  return data;
+}
+
+function fillAdhanSelect(select, adhans, selected, includeRandom) {
+  if (!select) return;
+  select.innerHTML = "";
+  if (includeRandom) select.add(new Option("Random from rotation", "random"));
+  adhans.forEach(adhan => select.add(new Option(adhan.name, adhan.id)));
+  select.value = selected;
+}
+
+function renderAdhanLibrary(data) {
+  const { adhans, selection, storage } = data;
+  fillAdhanSelect(fajrAdhanInput, adhans, selection.fajr, false);
+  fillAdhanSelect(otherAdhanInput, adhans, selection.others, true);
+  if (adhanLibraryNotice) adhanLibraryNotice.classList.toggle("hidden", !data.explicit_audio_url);
+  if (adhanLibraryList) {
+    adhanLibraryList.innerHTML = "";
+    adhans.forEach(adhan => {
+      const item = document.createElement("li");
+      item.className = "flex flex-wrap items-center gap-2 px-3 py-2 text-sm";
+      const label = document.createElement("span");
+      label.className = "min-w-0 flex-1 truncate font-medium text-slate-700";
+      label.textContent = adhan.name;
+      label.title = adhan.name;
+      const details = document.createElement("span");
+      details.className = "text-xs text-slate-500";
+      const roles = [];
+      if (adhan.id === selection.fajr) roles.push("Fajr");
+      if (adhan.id === selection.others) roles.push("Other prayers");
+      details.textContent = [adhan.builtin ? "Bundled" : formatBytes(adhan.size), ...roles].join(" · ");
+      const rotation = document.createElement("label");
+      rotation.className = "flex items-center gap-1 text-xs text-slate-600";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "checkbox checkbox-xs";
+      checkbox.checked = adhan.rotation;
+      checkbox.addEventListener("change", () => updateAdhan(adhan.id, { rotation: checkbox.checked }));
+      rotation.append(checkbox, document.createTextNode("In rotation"));
+      const play = document.createElement("button");
+      play.type = "button";
+      play.className = "btn btn-ghost btn-xs";
+      play.textContent = "Play";
+      play.addEventListener("click", () => previewAdhan(adhan.id, play));
+      item.append(label, details, rotation, play);
+      if (!adhan.builtin) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "btn btn-ghost btn-xs text-error";
+        remove.textContent = "Delete";
+        remove.addEventListener("click", () => deleteAdhan(adhan));
+        item.append(remove);
+      }
+      adhanLibraryList.append(item);
+    });
+  }
+  if (adhanStorageStatus && storage) {
+    adhanStorageStatus.textContent =
+      `${storage.file_count} uploaded of ${storage.max_files} allowed · ${formatBytes(storage.used_bytes)} used · ` +
+      `${formatBytes(storage.available_bytes)} available · up to ${formatBytes(storage.max_upload_bytes)} per file`;
+  }
+}
+
+async function loadAdhanLibrary() {
+  if (!adhanLibraryList) return;
+  try {
+    renderAdhanLibrary(await adhanLibraryRequest("api/adhans"));
+  } catch (error) {
+    if (adhanStorageStatus) adhanStorageStatus.textContent = error.message;
+  }
+}
+
+async function saveAdhanSelection() {
+  try {
+    renderAdhanLibrary(await adhanLibraryRequest("api/adhans/selection", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fajr: fajrAdhanInput.value, others: otherAdhanInput.value }),
+    }));
+    setSettingsStatus("Adhan choices saved", "success");
+  } catch (error) {
+    setSettingsStatus(error.message, "error");
+    await loadAdhanLibrary();
+  }
+}
+
+async function updateAdhan(id, changes) {
+  try {
+    renderAdhanLibrary(await adhanLibraryRequest(`api/adhans/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(changes),
+    }));
+  } catch (error) {
+    setSettingsStatus(error.message, "error");
+    await loadAdhanLibrary();
+  }
+}
+
+async function deleteAdhan(adhan) {
+  if (!window.confirm(`Delete "${adhan.name}"? Any prayer using it will switch to the bundled adhan.`)) return;
+  try {
+    renderAdhanLibrary(await adhanLibraryRequest(`api/adhans/${encodeURIComponent(adhan.id)}`, { method: "DELETE" }));
+    setSettingsStatus("Adhan recording deleted", "success");
+  } catch (error) {
+    setSettingsStatus(error.message, "error");
+  }
+}
+
+async function previewAdhan(id, button) {
+  button.disabled = true;
+  try {
+    await adhanLibraryRequest(`api/play?adhan=${encodeURIComponent(id)}`, { method: "POST" });
+    setSettingsStatus("Playing on the configured speaker", "success");
+  } catch (error) {
+    setSettingsStatus(error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function uploadAdhan() {
+  const file = adhanUploadInput?.files?.[0];
+  if (!file) {
+    setSettingsStatus("Choose an adhan MP3 first", "warning");
+    return;
+  }
+  uploadAdhanBtn.disabled = true;
+  setSettingsStatus("Uploading adhan...", "ghost");
+  try {
+    renderAdhanLibrary(await adhanLibraryRequest(`api/adhans?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file }));
+    setSettingsStatus("Adhan recording added", "success");
+    adhanUploadInput.value = "";
+  } catch (error) {
+    setSettingsStatus(error.message, "error");
+  } finally {
+    uploadAdhanBtn.disabled = false;
+  }
+}
+
 async function loadPrayerTimes() {
   const tableBody = document.getElementById("prayerTableBody");
   const prayerCards = document.getElementById("prayerCards");
@@ -699,6 +858,7 @@ async function loadPrayerTimes() {
 refreshBtn.addEventListener("click", () => {
   loadJobs();
   loadSettings();
+  loadAdhanLibrary();
   loadVersion();
   loadPrayerTimes();
   loadFajrStatus();
@@ -707,6 +867,9 @@ refreshBtn.addEventListener("click", () => {
 saveBtn.addEventListener("click", saveJobs);
 if (saveSettingsBtn) saveSettingsBtn.addEventListener("click", saveSettings);
 if (uploadTakbeerBtn) uploadTakbeerBtn.addEventListener("click", uploadTakbeer);
+if (uploadAdhanBtn) uploadAdhanBtn.addEventListener("click", uploadAdhan);
+if (fajrAdhanInput) fajrAdhanInput.addEventListener("change", saveAdhanSelection);
+if (otherAdhanInput) otherAdhanInput.addEventListener("change", saveAdhanSelection);
 if (scanCastBtn) scanCastBtn.addEventListener("click", () => scanSpeakers("cast"));
 if (scanAirplayBtn) scanAirplayBtn.addEventListener("click", () => scanSpeakers("airplay"));
 if (scanDlnaBtn) scanDlnaBtn.addEventListener("click", () => scanSpeakers("dlna"));
@@ -819,3 +982,4 @@ loadVersion();
 loadPrayerTimes();
 loadFajrStatus();
 loadDashboardStatus();
+loadAdhanLibrary();

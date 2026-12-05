@@ -3,6 +3,7 @@ set(ADHAN_BASE_MAIN "${CMAKE_CURRENT_LIST_DIR}/../../esp32-s3-prayer-clock/main"
 idf_component_register(
     SRCS
         "${ADHAN_BASE_MAIN}/main.c"
+        "${ADHAN_BASE_MAIN}/adhan_library.c"
         "${ADHAN_BASE_MAIN}/battery_monitor.c"
         "${ADHAN_BASE_MAIN}/battery_status.c"
         "${ADHAN_BASE_MAIN}/cast_sender.c"
@@ -23,6 +24,7 @@ idf_component_register(
         "${ADHAN_BASE_MAIN}/web/location.html"
         "${ADHAN_BASE_MAIN}/web/app.css"
         "${ADHAN_BASE_MAIN}/web/app.js"
+        "${ADHAN_BASE_MAIN}/web/library.js"
     REQUIRES app_update driver esp_adc esp_app_format esp_http_client esp_https_ota esp_lcd esp_lvgl_port lvgl esp_wifi esp_event esp_netif esp_http_server esp-tls esp_timer json fatfs wear_levelling mbedtls nvs_flash sdmmc mdns esp-sr
 )
 
