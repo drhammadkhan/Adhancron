@@ -128,6 +128,25 @@ static int excluded_index(const char *name) {
     return -1;
 }
 
+static bool contains_fajr(const char *name) {
+    for (const char *cursor = name; *cursor != '\0'; cursor++) {
+        if (strncasecmp(cursor, "fajr", 4) == 0) return true;
+    }
+    return false;
+}
+
+bool adhan_library_is_fajr_recording(const char *name) {
+    if (name == NULL) return false;
+    library_lock();
+    /* The recording Fajr actually plays: the choice, or built-in if the
+     * chosen file is missing. */
+    const char *fajr = adhan_library_exists(selected_fajr) ? selected_fajr : ADHAN_LIBRARY_BUILTIN;
+    const bool result = strcmp(name, fajr) == 0 ||
+        strcmp(name, ADHAN_LIBRARY_SYNCED_FAJR) == 0 || contains_fajr(name);
+    library_unlock();
+    return result;
+}
+
 bool adhan_library_in_rotation(const char *name) {
     library_lock();
     const bool result = excluded_index(name) < 0;
@@ -153,6 +172,7 @@ int adhan_library_list(adhan_library_entry_t *entries, int capacity) {
         entry->size = size;
         entry->builtin = true;
         entry->rotation = excluded_index(ADHAN_LIBRARY_BUILTIN) < 0;
+        entry->fajr_only = adhan_library_is_fajr_recording(ADHAN_LIBRARY_BUILTIN);
     }
     const int first_card_entry = count;
     DIR *directory = library_dir[0] != '\0' ? opendir(library_dir) : NULL;
@@ -171,6 +191,7 @@ int adhan_library_list(adhan_library_entry_t *entries, int capacity) {
             entry->size = size;
             entry->synced = strcmp(item->d_name, ADHAN_LIBRARY_SYNCED_FAJR) == 0;
             entry->rotation = excluded_index(item->d_name) < 0;
+            entry->fajr_only = adhan_library_is_fajr_recording(item->d_name);
         }
         closedir(directory);
     }
@@ -358,23 +379,32 @@ bool adhan_library_choose(
     } else if (strcmp(others, ADHAN_LIBRARY_RANDOM) != 0) {
         strlcpy(name, adhan_library_exists(others) ? others : scratch[0].name, name_size);
     } else {
-        /* Pool: rotation recordings other than Fajr's; then any other than
-         * Fajr's; then everything. Pool members are compacted to the front. */
+        /* Pool: ticked recordings that are not Fajr recordings, compacted
+         * to the front. Fajr recordings are never chosen here. */
         int pool = 0;
-        for (int pass = 0; pass < 3 && pool == 0; pass++) {
-            for (int index = 0; index < count; index++) {
-                const bool not_fajr = strcmp(scratch[index].name, fajr) != 0;
-                const bool eligible = pass == 0 ? scratch[index].rotation && not_fajr
-                    : pass == 1 ? not_fajr : true;
-                if (eligible) {
-                    if (index != pool) {
-                        const adhan_library_entry_t swap = scratch[pool];
-                        scratch[pool] = scratch[index];
-                        scratch[index] = swap;
-                    }
-                    pool++;
+        for (int index = 0; index < count; index++) {
+            if (scratch[index].rotation && !scratch[index].fajr_only) {
+                if (index != pool) {
+                    const adhan_library_entry_t swap = scratch[pool];
+                    scratch[pool] = scratch[index];
+                    scratch[index] = swap;
                 }
+                pool++;
             }
+        }
+        if (pool == 0) {
+            /* Nothing eligible: the regular built-in adhan, else any
+             * recording that is not a Fajr recording. */
+            int fallback = -1;
+            for (int index = 0; index < count && fallback < 0; index++) {
+                if (scratch[index].builtin) fallback = index;
+            }
+            for (int index = 0; index < count && fallback < 0; index++) {
+                if (!scratch[index].fajr_only) fallback = index;
+            }
+            if (fallback < 0) fallback = 0;
+            if (fallback != 0) scratch[0] = scratch[fallback];
+            pool = 1;
         }
         int candidates = pool;
         if (pool > 1) {

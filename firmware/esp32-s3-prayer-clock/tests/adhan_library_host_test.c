@@ -88,6 +88,21 @@ int main(void) {
         strcpy(previous, name);
     }
 
+    /* A recording named for Fajr never joins the random choice, even when
+     * ticked and not chosen for Fajr. */
+    add_card_file("Makkah Fajr.mp3");
+    assert(adhan_library_set_rotation("Makkah Fajr.mp3", true));
+    assert(adhan_library_is_fajr_recording("Makkah Fajr.mp3"));
+    assert(adhan_library_is_fajr_recording("Fajr.mp3"));
+    assert(!adhan_library_is_fajr_recording("Madinah.mp3"));
+    for (unsigned value = 0; value < 40; value++) {
+        assert(adhan_library_choose(3, value * 2654435761u, name, sizeof(name)));
+        assert(strstr(name, "Fajr") == NULL);
+    }
+    char fajr_card_path[400];
+    snprintf(fajr_card_path, sizeof(fajr_card_path), "%s/Makkah Fajr.mp3", library_dir);
+    remove(fajr_card_path);
+
     /* The selection survives a restart. */
     init();
     char fajr[ADHAN_LIBRARY_NAME_MAX];
@@ -120,6 +135,16 @@ int main(void) {
     remove(card_path);
     assert(adhan_library_choose(2, 5, name, sizeof(name)));
     assert(strcmp(name, ADHAN_LIBRARY_BUILTIN) == 0);
+
+    /* Only Fajr recordings ticked and the built-in unticked: the random
+     * choice falls back to the built-in adhan, never a Fajr recording. */
+    add_card_file("Second Fajr.mp3");
+    assert(adhan_library_set_rotation("Second Fajr.mp3", true));
+    assert(adhan_library_set_selection("Second Fajr.mp3", ADHAN_LIBRARY_RANDOM));
+    for (unsigned value = 0; value < 10; value++) {
+        assert(adhan_library_choose(4, value, name, sizeof(name)));
+        assert(strcmp(name, ADHAN_LIBRARY_BUILTIN) == 0);
+    }
 
     /* The Fajr adhan synced from GitHub: first install makes it the Fajr
      * choice and keeps it out of rotation; it cannot be deleted; an

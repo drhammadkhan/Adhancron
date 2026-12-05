@@ -115,6 +115,29 @@ class AdhanLibraryTests(unittest.TestCase):
         adhan_library.set_selection(fajr=other)
         self.assertEqual(adhan_library.choose_for_prayer("Fajr"), other)
 
+    def test_random_never_picks_a_fajr_recording(self):
+        (self.app_dir / adhan_library.FAJR_AUDIO_FILE).write_bytes(MP3)
+        uploaded_fajr = adhan_library.save_upload(MP3, "Makkah Fajr")["id"]
+        regular = adhan_library.save_upload(MP3, "Madinah")["id"]
+        # Even ticked for rotation and not the current Fajr choice, Fajr
+        # recordings stay out of the random choice.
+        adhan_library.update_adhan(adhan_library.FAJR_AUDIO_FILE, rotation=True)
+        adhan_library.set_selection(fajr=adhan_library.DEFAULT_AUDIO_FILE, others=adhan_library.RANDOM)
+        rng = random.Random(3)
+        picks = {adhan_library.choose_for_prayer("Asr", rng=rng) for _ in range(30)}
+        self.assertEqual(picks, {regular})
+        flags = {a["id"]: a["fajr_only"] for a in adhan_library.list_adhans()}
+        self.assertTrue(flags[uploaded_fajr] and flags[adhan_library.FAJR_AUDIO_FILE])
+        self.assertTrue(flags[adhan_library.DEFAULT_AUDIO_FILE])  # chosen for Fajr
+        self.assertFalse(flags[regular])
+
+        # With no eligible recording ticked, the regular bundled adhan plays,
+        # never a Fajr recording.
+        adhan_library.update_adhan(regular, rotation=False)
+        adhan_library.set_selection(fajr=adhan_library.FAJR_AUDIO_FILE)
+        adhan_library.update_adhan(adhan_library.DEFAULT_AUDIO_FILE, rotation=False)
+        self.assertEqual(adhan_library.choose_for_prayer("Isha"), adhan_library.DEFAULT_AUDIO_FILE)
+
     def test_prayer_audio_url_uses_placeholder_unless_explicit_url_set(self):
         with mock.patch.dict("os.environ", {"ADHAN_AUDIO_BASE_URL": ""}, clear=False):
             url = adhan_library.prayer_audio_url("Maghrib", "http://host:8090")

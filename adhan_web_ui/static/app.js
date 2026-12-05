@@ -661,7 +661,7 @@ async function adhanLibraryRequest(url, options = {}) {
 function fillAdhanSelect(select, adhans, selected, includeRandom) {
   if (!select) return;
   select.innerHTML = "";
-  if (includeRandom) select.add(new Option("Random from rotation", "random"));
+  if (includeRandom) select.add(new Option("Random (never a Fajr adhan)", "random"));
   adhans.forEach(adhan => select.add(new Option(adhan.name, adhan.id)));
   select.value = selected;
 }
@@ -699,6 +699,10 @@ function renderAdhanLibrary(data) {
       play.className = "btn btn-ghost btn-xs";
       play.textContent = "Play";
       play.addEventListener("click", () => previewAdhan(adhan.id, play));
+      if (adhan.fajr_only) {
+        rotation.textContent = "Fajr only";
+        rotation.title = "Fajr recordings are never used for the random choice";
+      }
       item.append(label, details, rotation, play);
       if (!adhan.builtin) {
         const remove = document.createElement("button");

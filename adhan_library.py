@@ -170,6 +170,9 @@ def list_adhans() -> list[dict]:
                     "uploaded": meta.get("uploaded", ""),
                 }
             )
+        selection = _selection_from_state(state)
+        for entry in entries:
+            entry["fajr_only"] = is_fajr_recording(entry, selection)
         return entries
 
 
@@ -298,14 +301,18 @@ def delete_adhan(filename: str) -> None:
 # --------------------------------------------------------------------------- selection
 
 
-def get_selection() -> dict:
-    with _lock:
-        state = _load_state()
+def _selection_from_state(state: dict) -> dict:
     fajr = state["fajr"] if library_path(state["fajr"]) else default_fajr()
     others = state["others"]
     if others != RANDOM and not library_path(others):
         others = DEFAULT_AUDIO_FILE
     return {"fajr": fajr, "others": others}
+
+
+def get_selection() -> dict:
+    with _lock:
+        state = _load_state()
+    return _selection_from_state(state)
 
 
 def set_selection(fajr: str | None = None, others: str | None = None) -> dict:
@@ -323,21 +330,35 @@ def set_selection(fajr: str | None = None, others: str | None = None) -> dict:
     return get_selection()
 
 
+def is_fajr_recording(entry: dict, selection: dict | None = None) -> bool:
+    """A recording that must only ever play at Fajr.
+
+    That is the recording chosen for Fajr, the bundled Fajr adhan, and any
+    recording whose name mentions Fajr (such adhans usually contain the extra
+    Fajr phrase).
+    """
+    selection = selection or get_selection()
+    return (
+        entry["id"] == selection["fajr"]
+        or entry["id"] == FAJR_AUDIO_FILE
+        or "fajr" in entry["id"].lower()
+        or "fajr" in str(entry.get("name", "")).lower()
+    )
+
+
 def rotation_pool(selection: dict | None = None) -> list[str]:
     """Recordings eligible for the random choice used by Dhuhr to Isha.
 
-    The Fajr recording is left out (it usually contains the extra Fajr phrase)
-    unless nothing else is available.
+    Fajr recordings are never eligible. Without any ticked non-Fajr
+    recording, the regular bundled adhan is used.
     """
     selection = selection or get_selection()
-    entries = list_adhans()
-    pool = [entry["id"] for entry in entries if entry["rotation"] and entry["id"] != selection["fajr"]]
-    if pool:
-        return pool
-    pool = [entry["id"] for entry in entries if entry["id"] != selection["fajr"]]
-    if pool:
-        return pool
-    return [entry["id"] for entry in entries] or [DEFAULT_AUDIO_FILE]
+    pool = [
+        entry["id"]
+        for entry in list_adhans()
+        if entry["rotation"] and not is_fajr_recording(entry, selection)
+    ]
+    return pool or [DEFAULT_AUDIO_FILE]
 
 
 def choose_for_prayer(prayer: str, rng: random.Random | None = None, record: bool = True) -> str:

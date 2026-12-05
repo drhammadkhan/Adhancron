@@ -33,6 +33,7 @@ typedef struct {
     long size;
     bool builtin;
     bool synced;  /* managed by the GitHub sync; cannot be deleted */
+    bool fajr_only;  /* never used for the random choice */
     bool rotation;
 } adhan_library_entry_t;
 
@@ -66,6 +67,12 @@ void adhan_library_get_selection(
 bool adhan_library_set_selection(const char *fajr, const char *others);
 bool adhan_library_set_rotation(const char *name, bool rotation);
 bool adhan_library_in_rotation(const char *name);
+
+/*
+ * True for recordings that must only play at Fajr: the one chosen for Fajr,
+ * the synced Fajr adhan, and any whose name contains "Fajr".
+ */
+bool adhan_library_is_fajr_recording(const char *name);
 
 /* Delete a card recording; choices that used it fall back to built-in. */
 bool adhan_library_delete(const char *name);

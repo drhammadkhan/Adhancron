@@ -17,7 +17,7 @@ async function libraryRequest(url, options) {
 
 function libraryFill(select, files, value, random) {
   select.innerHTML = '';
-  if (random) select.add(new Option('Random from the rotation', 'random'));
+  if (random) select.add(new Option('Random (never a Fajr adhan)', 'random'));
   files.forEach(file => select.add(new Option(libraryLabel(file), file.name)));
   select.value = value;
 }
@@ -57,6 +57,10 @@ function renderLibrary(data) {
     checkbox.addEventListener('change', () => libraryAction(
       `/api/adhans/rotation?name=${encodeURIComponent(file.name)}&on=${checkbox.checked ? 1 : 0}`));
     rotation.append(checkbox, ' Random');
+    if (file.fajr_only) {
+      rotation.textContent = 'Fajr only';
+      rotation.title = 'Fajr recordings are never used for the random choice';
+    }
     const actions = document.createElement('div');
     actions.append(libraryButton('Play', button => libraryPlay(file.name, button)));
     if (!file.builtin && !file.synced) {

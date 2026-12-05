@@ -1008,9 +1008,10 @@ static esp_err_t library_list_handler(httpd_req_t *request) {
         ok = ok && append_json_string(json, json_capacity, &length, (const uint8_t *)entries[index].name);
         if (!ok) break;
         written = snprintf(json + length, json_capacity - length,
-            ",\"size\":%ld,\"builtin\":%s,\"synced\":%s,\"rotation\":%s}",
+            ",\"size\":%ld,\"builtin\":%s,\"synced\":%s,\"fajr_only\":%s,\"rotation\":%s}",
             entries[index].size, entries[index].builtin ? "true" : "false",
             entries[index].synced ? "true" : "false",
+            entries[index].fajr_only ? "true" : "false",
             entries[index].rotation ? "true" : "false");
         ok = written > 0 && (size_t)written < json_capacity - length;
         if (ok) length += (size_t)written;
