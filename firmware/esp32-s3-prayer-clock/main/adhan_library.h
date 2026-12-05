@@ -80,9 +80,10 @@ bool adhan_library_delete(const char *name);
 void adhan_library_added(const char *name);
 
 /*
- * Record that the synced Fajr adhan was written. On its first install it
- * becomes the Fajr choice and is kept out of the random rotation; later
- * updates leave the owner's choices alone.
+ * Record that the synced Fajr adhan is on the card. On its first install,
+ * or when no Fajr recording has been chosen yet (a new or wiped clock), it
+ * becomes the Fajr choice and is kept out of the random rotation. Otherwise
+ * the owner's choices are left alone.
  */
 void adhan_library_synced_fajr_installed(bool first_install);
 

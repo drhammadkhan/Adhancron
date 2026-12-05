@@ -166,6 +166,21 @@ int main(void) {
     adhan_library_get_selection(fajr, others);
     assert(strcmp(fajr, ADHAN_LIBRARY_BUILTIN) == 0);
 
+    /* A wiped clock (no saved choices) whose card already holds the synced
+     * file adopts it as the Fajr adhan on the next check. */
+    remove(config_path);
+    init();
+    adhan_library_synced_fajr_installed(false);
+    adhan_library_get_selection(fajr, others);
+    assert(strcmp(fajr, ADHAN_LIBRARY_SYNCED_FAJR) == 0);
+    assert(!adhan_library_in_rotation(ADHAN_LIBRARY_SYNCED_FAJR));
+    /* ...and an owner's later choice still sticks across restarts. */
+    assert(adhan_library_set_selection(ADHAN_LIBRARY_BUILTIN, NULL));
+    init();
+    adhan_library_synced_fajr_installed(false);
+    adhan_library_get_selection(fajr, others);
+    assert(strcmp(fajr, ADHAN_LIBRARY_BUILTIN) == 0);
+
     char command[400];
     snprintf(command, sizeof(command), "rm -rf %s", root);
     assert(system(command) == 0);

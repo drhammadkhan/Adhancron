@@ -144,6 +144,9 @@ Use a Windows, macOS, or Linux computer with Google Chrome or Microsoft Edge:
 5. Continue with [First Setup](#first-setup).
 
 Phones, tablets, Firefox, and Safari cannot perform the browser installation.
+When the installer asks **Erase device**, leave the box unticked. Without
+Improv Serial, ESP Web Tools otherwise erases the whole chip, so the
+manifests set `new_install_prompt_erase` to make that a choice.
 A normal **Preserve settings and recordings** installation keeps saved Wi-Fi,
 location, settings, and uploaded audio by writing only the bootloader,
 partition table, OTA bookkeeping, and application regions. **Install default

@@ -210,6 +210,7 @@
         <li>Use <strong>Google Chrome or Microsoft Edge</strong> on a Windows, macOS, or Linux computer. Phones, tablets, Firefox, and Safari cannot use this installer.</li>
         <li>Connect the clock directly to the computer with a USB data cable and close any serial-monitor application.</li>
         <li>Choose the install button that matches what you want, select the ESP32-S3 serial device, and confirm the installation.</li>
+        <li>When asked <strong>Erase device</strong>, leave the box <strong>unticked</strong> to keep Wi-Fi, location, settings and recordings. Tick it only to wipe the clock completely.</li>
         <li>Keep the cable connected until installation reaches 100% and the clock restarts.</li>
       </ol>
 
@@ -234,7 +235,7 @@
         </div>
         <div class="install-option">
           <h3>Experimental voice commands</h3>
-          <p>Developer USB image with offline recognition for “next prayer” and “play adhan”. It uses a larger speech-model partition and does not support automatic updates.</p>
+          <p>Developer USB image with offline recognition for “next prayer” and “play adhan”. It uses a larger speech-model partition and does not support automatic updates. Installing it erases the clock.</p>
           <esp-web-install-button manifest="manifest-voice.json">
             <button slot="activate" type="button">Install voice firmware</button>
             <span slot="unsupported" class="unsupported">Open this page in Chrome or Edge on a computer with Web Serial support.</span>
@@ -242,7 +243,7 @@
           </esp-web-install-button>
         </div>
       </div>
-      <p><strong>Preserve settings and recordings</strong> updates the firmware without touching saved Wi-Fi, location, settings, or uploaded MP3s.</p>
+      <p><strong>Preserve settings and recordings</strong> updates the firmware without touching saved Wi-Fi, location, settings, or uploaded MP3s, as long as <strong>Erase device</strong> is left unticked. The microSD card is never erased.</p>
       <p><strong>Install default recordings</strong> also writes the default adhan and Eid takbeer into internal storage. Use it for a new clock, recovery, or a device missing its audio files. It replaces existing recordings but keeps Wi-Fi and settings unless you choose a full-device erase.</p>
       <p><strong>Experimental voice commands</strong> installs a different partition layout with an ESP-SR model partition. The clock listens locally through its microphone; no recording is uploaded. This build is USB-first and must be replaced over USB when it is updated.</p>
     </section>

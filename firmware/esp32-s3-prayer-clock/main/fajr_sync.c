@@ -232,6 +232,7 @@ static int sync_with_lock(const char *path, bool installed) {
     }
     char local[65];
     if (installed && file_sha256(path, local) && strcmp(local, published) == 0) {
+        adhan_library_synced_fajr_installed(false);
         set_status("Fajr adhan on the SD card is up to date", true);
         return 24 * 60;
     }

@@ -34,6 +34,9 @@ static char config_path[ADHAN_LIBRARY_PATH_MAX];
 static char selected_fajr[ADHAN_LIBRARY_NAME_MAX] = ADHAN_LIBRARY_BUILTIN;
 static char selected_others[ADHAN_LIBRARY_NAME_MAX] = ADHAN_LIBRARY_BUILTIN;
 static char last_random[ADHAN_LIBRARY_NAME_MAX];
+/* True once a Fajr recording has been chosen (by the owner or the first
+ * synced install). A wiped or new clock has no choice yet. */
+static bool fajr_configured;
 static char excluded[MAX_EXCLUDED][ADHAN_LIBRARY_NAME_MAX];
 static int excluded_count;
 static char current_name[ADHAN_LIBRARY_NAME_MAX] = ADHAN_LIBRARY_BUILTIN;
@@ -214,8 +217,8 @@ static void save_config(void) {
     snprintf(temporary, sizeof(temporary), "%s.tmp", config_path);
     FILE *file = fopen(temporary, "w");
     if (file == NULL) return;
-    fprintf(file, "fajr=%s\nothers=%s\nlast=%s\n",
-        selected_fajr, selected_others, last_random);
+    fprintf(file, "fajr=%s\nfajr_set=%d\nothers=%s\nlast=%s\n",
+        selected_fajr, fajr_configured ? 1 : 0, selected_others, last_random);
     for (int index = 0; index < excluded_count; index++) {
         fprintf(file, "norot=%s\n", excluded[index]);
     }
@@ -248,6 +251,7 @@ void adhan_library_init(const adhan_library_paths_t *paths) {
     strlcpy(selected_others, ADHAN_LIBRARY_BUILTIN, sizeof(selected_others));
     last_random[0] = '\0';
     excluded_count = 0;
+    fajr_configured = false;
     FILE *file = config_path[0] != '\0' ? fopen(config_path, "r") : NULL;
     if (file != NULL) {
         char line[CONFIG_LINE_MAX];
@@ -258,6 +262,10 @@ void adhan_library_init(const adhan_library_paths_t *paths) {
             *value++ = '\0';
             if (strcmp(line, "fajr") == 0 && strcmp(value, ADHAN_LIBRARY_RANDOM) != 0) {
                 set_name(selected_fajr, value);
+                /* Older files lack fajr_set: a non-built-in choice was made. */
+                if (strcmp(selected_fajr, ADHAN_LIBRARY_BUILTIN) != 0) fajr_configured = true;
+            } else if (strcmp(line, "fajr_set") == 0) {
+                fajr_configured = fajr_configured || strcmp(value, "1") == 0;
             } else if (strcmp(line, "others") == 0) {
                 set_name(selected_others, value);
             } else if (strcmp(line, "last") == 0) {
@@ -297,7 +305,10 @@ bool adhan_library_set_selection(const char *fajr, const char *others) {
         valid = false;
     }
     if (valid) {
-        if (fajr != NULL && fajr[0] != '\0') strlcpy(selected_fajr, fajr, sizeof(selected_fajr));
+        if (fajr != NULL && fajr[0] != '\0') {
+            strlcpy(selected_fajr, fajr, sizeof(selected_fajr));
+            fajr_configured = true;
+        }
         if (others != NULL && others[0] != '\0') strlcpy(selected_others, others, sizeof(selected_others));
         save_config();
     }
@@ -332,8 +343,14 @@ void adhan_library_added(const char *name) {
 }
 
 void adhan_library_synced_fajr_installed(bool first_install) {
-    if (!first_install) return;
     library_lock();
+    /* Adopt it on its first install, or when no Fajr recording has been
+     * chosen yet (a new or wiped clock whose card already holds the file). */
+    if ((!first_install && fajr_configured) ||
+            !adhan_library_exists(ADHAN_LIBRARY_SYNCED_FAJR)) {
+        library_unlock();
+        return;
+    }
     adhan_library_set_rotation(ADHAN_LIBRARY_SYNCED_FAJR, false);
     adhan_library_set_selection(ADHAN_LIBRARY_SYNCED_FAJR, NULL);
     library_unlock();
