@@ -7,6 +7,7 @@
 #include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
 #include "esp_err.h"
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_https_ota.h"
 #include "esp_log.h"
@@ -14,6 +15,8 @@
 #include "esp_system.h"
 #include "esp_wifi.h"
 #include "freertos/task.h"
+
+#include "download_lock.h"
 
 #define OTA_VERSION_URL "https://drhammadkhan.github.io/Adhancron/firmware/version.txt"
 #define OTA_IMAGE_URL "https://drhammadkhan.github.io/Adhancron/firmware/adhan-clock-esp32-s3-ota.bin"
@@ -114,11 +117,18 @@ static bool install_update(const char *version) {
         set_status(false, "Version %s is ready; installation is postponed around adhan time", version);
         return false;
     }
+    /* Let a Fajr adhan or default adhan download finish first (before
+     * taking the playback lock, so an adhan is never held up). */
+    set_status(true, "Version %s is ready; waiting for another download to finish", version);
+    if (!download_lock_take(3 * 60 * 1000)) {
+        set_status(false, "Version %s is ready; waiting for another download to finish", version);
+        return false;
+    }
     if (xSemaphoreTake(playback_lock, pdMS_TO_TICKS(100)) != pdTRUE) {
+        download_lock_give();
         set_status(false, "Version %s is ready; installation is waiting for playback to finish", version);
         return false;
     }
-
     set_status(true, "Installing version %s", version);
     wifi_ps_type_t previous_power_save = WIFI_PS_MIN_MODEM;
     esp_wifi_get_ps(&previous_power_save);
@@ -128,6 +138,8 @@ static bool install_update(const char *version) {
     const int image_url_length = snprintf(
         image_url, sizeof(image_url), "%s?v=%s", OTA_IMAGE_URL, version);
     if (image_url_length < 0 || (size_t)image_url_length >= sizeof(image_url)) {
+        download_lock_give();
+        esp_wifi_set_ps(previous_power_save);
         xSemaphoreGive(playback_lock);
         set_status(false, "Update URL is invalid");
         return false;
@@ -144,11 +156,17 @@ static bool install_update(const char *version) {
     };
     ESP_LOGI(TAG, "Installing firmware %s from %s", version, image_url);
     const esp_err_t result = esp_https_ota(&ota_config);
+    download_lock_give();
     esp_wifi_set_ps(previous_power_save);
     xSemaphoreGive(playback_lock);
     if (result != ESP_OK) {
-        ESP_LOGE(TAG, "Firmware installation failed: %s", esp_err_to_name(result));
-        set_status(false, "Update failed: %s", esp_err_to_name(result));
+        /* Free internal RAM helps tell memory pressure from network trouble. */
+        const unsigned internal_kb = (unsigned)(heap_caps_get_largest_free_block(
+            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024);
+        ESP_LOGE(TAG, "Firmware installation failed: %s (largest internal block %u KB)",
+            esp_err_to_name(result), internal_kb);
+        set_status(false, "Update failed: %s (internal RAM block %u KB); will retry",
+            esp_err_to_name(result), internal_kb);
         return false;
     }
 

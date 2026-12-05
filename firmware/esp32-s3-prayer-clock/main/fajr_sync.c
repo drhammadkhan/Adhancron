@@ -19,6 +19,8 @@
 
 #include "adhan_library.h"
 #include "audio_storage.h"
+#include "download_lock.h"
+#include "esp_heap_caps.h"
 
 #define FAJR_SYNC_URL "https://drhammadkhan.github.io/Adhancron/firmware/fajr-adhan.mp3"
 #define FAJR_SYNC_SHA_URL FAJR_SYNC_URL ".sha256"
@@ -49,10 +51,16 @@ static void hex_digest(const uint8_t digest[32], char hex[65]) {
 }
 
 /* SHA-256 of a file on the card, or false if it cannot be read. */
+/* Large buffers go to PSRAM to leave internal RAM for TLS and Wi-Fi. */
+static uint8_t *chunk_alloc(void) {
+    uint8_t *buffer = heap_caps_malloc(FAJR_SYNC_CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return buffer != NULL ? buffer : malloc(FAJR_SYNC_CHUNK);
+}
+
 static bool file_sha256(const char *path, char hex[65]) {
     FILE *file = fopen(path, "rb");
     if (file == NULL) return false;
-    uint8_t *buffer = malloc(FAJR_SYNC_CHUNK);
+    uint8_t *buffer = chunk_alloc();
     if (buffer == NULL) {
         fclose(file);
         return false;
@@ -210,7 +218,7 @@ done:
 /* Downloads to a temporary file, resuming after interruptions, then
  * verifies the whole file against the published checksum. */
 static bool download_verified(const char *expected_hex, char *error, size_t error_size) {
-    uint8_t *buffer = malloc(FAJR_SYNC_CHUNK);
+    uint8_t *buffer = chunk_alloc();
     if (buffer == NULL) {
         strlcpy(error, "not enough memory", error_size);
         return false;
@@ -273,6 +281,8 @@ static bool download_verified(const char *expected_hex, char *error, size_t erro
     return complete;
 }
 
+static int sync_with_lock(const char *path, bool installed);
+
 /* Returns the delay before the next check, in minutes. */
 static int sync_once(void) {
     if (!*sd_mounted) {
@@ -288,7 +298,14 @@ static int sync_once(void) {
         return 5;
     }
     if (playback_busy()) return 5;
+    /* Wait for any firmware update download to finish first. */
+    if (!download_lock_take(0)) return 5;
+    const int delay = sync_with_lock(path, installed);
+    download_lock_give();
+    return delay;
+}
 
+static int sync_with_lock(const char *path, bool installed) {
     char published[65];
     if (!fetch_published_sha256(published)) {
         set_status(installed ? "Fajr adhan on the SD card; update check failed"
@@ -330,7 +347,8 @@ static int sync_once(void) {
 
 static void fajr_sync_task(void *unused) {
     (void)unused;
-    vTaskDelay(pdMS_TO_TICKS(60 * 1000));
+    /* Start after the firmware update check (two minutes after boot). */
+    vTaskDelay(pdMS_TO_TICKS(4 * 60 * 1000));
     while (true) {
         const int minutes = sync_once();
         vTaskDelay(pdMS_TO_TICKS((uint32_t)minutes * 60 * 1000));

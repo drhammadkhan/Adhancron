@@ -4,6 +4,7 @@ idf_component_register(
     SRCS
         "${ADHAN_BASE_MAIN}/main.c"
         "${ADHAN_BASE_MAIN}/adhan_library.c"
+        "${ADHAN_BASE_MAIN}/download_lock.c"
         "${ADHAN_BASE_MAIN}/fajr_sync.c"
         "${ADHAN_BASE_MAIN}/battery_monitor.c"
         "${ADHAN_BASE_MAIN}/battery_status.c"

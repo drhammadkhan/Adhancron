@@ -46,6 +46,7 @@
 #include "cast_sender.h"
 #include "display_ui.h"
 #include "dlna_sender.h"
+#include "download_lock.h"
 #include "eid.h"
 #include "fajr_sync.h"
 #include "firmware_update.h"
@@ -911,7 +912,11 @@ cleanup:
 static void default_adhan_seed_task(void *unused) {
     for (int attempt = 0; attempt < 40; attempt++) {
         if (storage_mounted && adhan_audio_available) break;
-        if (storage_mounted && wifi_connected && download_default_adhan()) break;
+        if (storage_mounted && wifi_connected && download_lock_take(0)) {
+            const bool installed = download_default_adhan();
+            download_lock_give();
+            if (installed) break;
+        }
         vTaskDelay(pdMS_TO_TICKS(15000));
     }
     vTaskDelete(NULL);
@@ -1190,6 +1195,7 @@ void app_main(void) {
         }
     }
     settings_load(&settings);
+    download_lock_init();
     audio_mutex = xSemaphoreCreateMutex();
     playback_mutex = xSemaphoreCreateMutex();
     ESP_ERROR_CHECK(
