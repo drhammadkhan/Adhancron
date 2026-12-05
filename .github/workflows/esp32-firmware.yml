@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - ".github/workflows/esp32-firmware.yml"
+      - "fajr_adhan.mp3"
       - "firmware/esp32-s3-prayer-clock/**"
       - "firmware/esp32-s3-prayer-clock-voice/**"
 
@@ -112,6 +113,10 @@ jobs:
           cp adhan_final.mp3 "$package/default-adhan.mp3"
           (cd "$package" && sha256sum default-adhan.mp3 > default-adhan.mp3.sha256)
           cp "$package/default-adhan.mp3.sha256" "$site/firmware/"
+          # Fajr adhan that every clock syncs to its microSD card.
+          cp fajr_adhan.mp3 "$package/fajr-adhan.mp3"
+          (cd "$package" && sha256sum fajr-adhan.mp3 > fajr-adhan.mp3.sha256)
+          cp "$package/fajr-adhan.mp3" "$package/fajr-adhan.mp3.sha256" "$site/firmware/"
           cp "$package/bootloader.bin" "$site/firmware/"
           cp "$package/partition-table.bin" "$site/firmware/"
           cp "$package/voice-bootloader.bin" "$site/firmware/"

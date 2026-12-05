@@ -22,6 +22,7 @@
 #include "cast_sender.h"
 #include "dlna_sender.h"
 #include "eid.h"
+#include "fajr_sync.h"
 #include "firmware_update.h"
 #include "prayer_times.h"
 #include "ramadan.h"
@@ -995,6 +996,10 @@ static esp_err_t library_list_handler(httpd_req_t *request) {
     ok = ok && append_json_string(json, json_capacity, &length, (const uint8_t *)fajr);
     if (ok) { strlcpy(json + length, ",\"others\":", json_capacity - length); length += strlen(json + length); }
     ok = ok && append_json_string(json, json_capacity, &length, (const uint8_t *)others);
+    fajr_sync_status_t sync = {0};
+    fajr_sync_get_status(&sync);
+    if (ok) { strlcpy(json + length, ",\"fajr_sync\":", json_capacity - length); length += strlen(json + length); }
+    ok = ok && append_json_string(json, json_capacity, &length, (const uint8_t *)sync.message);
     if (ok) { strlcpy(json + length, ",\"files\":[", json_capacity - length); length += strlen(json + length); }
     for (int index = 0; ok && index < count; index++) {
         written = snprintf(json + length, json_capacity - length, "%s{\"name\":", index ? "," : "");
@@ -1003,8 +1008,9 @@ static esp_err_t library_list_handler(httpd_req_t *request) {
         ok = ok && append_json_string(json, json_capacity, &length, (const uint8_t *)entries[index].name);
         if (!ok) break;
         written = snprintf(json + length, json_capacity - length,
-            ",\"size\":%ld,\"builtin\":%s,\"rotation\":%s}",
+            ",\"size\":%ld,\"builtin\":%s,\"synced\":%s,\"rotation\":%s}",
             entries[index].size, entries[index].builtin ? "true" : "false",
+            entries[index].synced ? "true" : "false",
             entries[index].rotation ? "true" : "false");
         ok = written > 0 && (size_t)written < json_capacity - length;
         if (ok) length += (size_t)written;
@@ -1050,13 +1056,15 @@ static esp_err_t library_upload_handler(httpd_req_t *request) {
     if ((uint64_t)request->content_len + ADHAN_LIBRARY_SD_RESERVE_BYTES > free_bytes) {
         return send_storage_full(request, "Not enough free space on the SD card for this recording");
     }
-    /* Never overwrite: "Name.mp3" becomes "Name (2).mp3" and so on. */
-    if (adhan_library_exists(name)) {
+    /* Never overwrite (or take the synced Fajr adhan's name): "Name.mp3"
+     * becomes "Name (2).mp3" and so on. */
+    if (adhan_library_exists(name) || strcmp(name, ADHAN_LIBRARY_SYNCED_FAJR) == 0) {
         /* Leave room for " (99).mp3" inside ADHAN_LIBRARY_NAME_MAX. */
         char stem[ADHAN_LIBRARY_NAME_MAX - 10];
         const size_t stem_length = strlen(name) - 4;
         strlcpy(stem, name, stem_length < sizeof(stem) ? stem_length + 1 : sizeof(stem));
-        for (int copy = 2; copy < 100 && adhan_library_exists(name); copy++) {
+        for (int copy = 2; copy < 100 && (adhan_library_exists(name) ||
+                strcmp(name, ADHAN_LIBRARY_SYNCED_FAJR) == 0); copy++) {
             char candidate[ADHAN_LIBRARY_NAME_MAX + 16];
             snprintf(candidate, sizeof(candidate), "%s (%d).mp3", stem, copy);
             strlcpy(name, candidate, sizeof(name));

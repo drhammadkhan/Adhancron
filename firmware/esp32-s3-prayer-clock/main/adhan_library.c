@@ -169,6 +169,7 @@ int adhan_library_list(adhan_library_entry_t *entries, int capacity) {
             memset(entry, 0, sizeof(*entry));
             strlcpy(entry->name, item->d_name, sizeof(entry->name));
             entry->size = size;
+            entry->synced = strcmp(item->d_name, ADHAN_LIBRARY_SYNCED_FAJR) == 0;
             entry->rotation = excluded_index(item->d_name) < 0;
         }
         closedir(directory);
@@ -309,8 +310,19 @@ void adhan_library_added(const char *name) {
     adhan_library_set_rotation(name, true);
 }
 
+void adhan_library_synced_fajr_installed(bool first_install) {
+    if (!first_install) return;
+    library_lock();
+    adhan_library_set_rotation(ADHAN_LIBRARY_SYNCED_FAJR, false);
+    adhan_library_set_selection(ADHAN_LIBRARY_SYNCED_FAJR, NULL);
+    library_unlock();
+}
+
 bool adhan_library_delete(const char *name) {
-    if (name == NULL || strcmp(name, ADHAN_LIBRARY_BUILTIN) == 0) return false;
+    if (name == NULL || strcmp(name, ADHAN_LIBRARY_BUILTIN) == 0 ||
+            strcmp(name, ADHAN_LIBRARY_SYNCED_FAJR) == 0) {
+        return false;
+    }
     library_lock();
     char path[ADHAN_LIBRARY_PATH_MAX];
     bool result = path_for(name, path, sizeof(path)) && file_size(path, NULL) &&

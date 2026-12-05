@@ -47,6 +47,7 @@
 #include "display_ui.h"
 #include "dlna_sender.h"
 #include "eid.h"
+#include "fajr_sync.h"
 #include "firmware_update.h"
 #include "prayer_times.h"
 #include "settings.h"
@@ -1007,6 +1008,7 @@ static void probe_sd_card(void) {
         sdmmc_card_print_info(stdout, card);
         mkdir(ADHAN_LIBRARY_DIR, 0775);
         remove(ADHAN_LIBRARY_UPLOAD_PATH);
+        remove(ADHAN_LIBRARY_DIR "/fajr.tmp");
         ESP_LOGI(TAG, "Adhan library on the SD card: %d recording(s) available",
             adhan_library_count());
         if (file_exists("/sdcard/adhan.mp3")) {
@@ -1243,6 +1245,8 @@ void app_main(void) {
     if (storage_mounted && !adhan_audio_available) {
         xTaskCreate(default_adhan_seed_task, "default_adhan", 8192, NULL, 2, NULL);
     }
+    /* Keep the Fajr adhan published with the firmware on the SD card. */
+    fajr_sync_start(&sd_mounted, &wifi_connected, playback_active);
 #ifdef ADHAN_ENABLE_VOICE_COMMANDS
     ESP_ERROR_CHECK(xTaskCreateWithCaps(
         prayer_scheduler_task, "prayer_scheduler", 8192, NULL, 4, NULL,

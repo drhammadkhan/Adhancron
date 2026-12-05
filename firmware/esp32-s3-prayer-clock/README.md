@@ -237,6 +237,17 @@ recordings, with 1 MB of the card kept free), or copy `.mp3` files into an
   unticked. The built-in adhan can be left out in the same way.
 - Choices are saved in internal storage (`/storage/adhanlib.cfg`), so they
   survive restarts and firmware updates.
+- **Fajr adhan from GitHub.** `fajr_adhan.mp3` in the repository is published
+  with the firmware to GitHub Pages as `firmware/fajr-adhan.mp3`, with a
+  SHA-256 checksum. Every clock with an SD card checks the checksum a minute
+  after starting and then daily. When the file is missing or has changed, the
+  clock downloads it to `/adhans/Fajr adhan (Adhancron).mp3` and checks the
+  download against the checksum before replacing the old copy. It doesn't
+  check while an adhan is playing, and it retries every 30 minutes after a
+  failure. The first download becomes the Fajr adhan and stays out of the
+  random choice. Later updates replace the file but keep the owner's choices.
+  The dashboard can't delete this file, and **Audio Recordings** shows the
+  sync status. To publish a new Fajr adhan, replace `fajr_adhan.mp3` on `main`.
 - The recording is chosen when an adhan starts and stays fixed while a Cast or
   DLNA speaker streams `/audio/adhan.mp3`.
 - If the card is removed, or a chosen file is missing, the clock plays the

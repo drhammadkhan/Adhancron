@@ -101,6 +101,20 @@ class AdhanLibraryTests(unittest.TestCase):
         unchanged = "http://host/audio/adhan_final.mp3"
         self.assertEqual(adhan_library.resolve_media_url(unchanged), unchanged)
 
+    def test_bundled_fajr_adhan_is_the_default_fajr_choice(self):
+        (self.app_dir / adhan_library.FAJR_AUDIO_FILE).write_bytes(MP3)
+        self.assertEqual(adhan_library.choose_for_prayer("Fajr"), adhan_library.FAJR_AUDIO_FILE)
+        self.assertEqual(adhan_library.choose_for_prayer("Asr"), adhan_library.DEFAULT_AUDIO_FILE)
+        fajr_entry = next(a for a in adhan_library.list_adhans() if a["id"] == adhan_library.FAJR_AUDIO_FILE)
+        self.assertTrue(fajr_entry["builtin"])
+        self.assertFalse(fajr_entry["rotation"])
+        with self.assertRaises(adhan_library.LibraryError):
+            adhan_library.delete_adhan(adhan_library.FAJR_AUDIO_FILE)
+        # An owner who picks another Fajr recording keeps that choice.
+        other = adhan_library.save_upload(MP3, "Other Fajr")["id"]
+        adhan_library.set_selection(fajr=other)
+        self.assertEqual(adhan_library.choose_for_prayer("Fajr"), other)
+
     def test_prayer_audio_url_uses_placeholder_unless_explicit_url_set(self):
         with mock.patch.dict("os.environ", {"ADHAN_AUDIO_BASE_URL": ""}, clear=False):
             url = adhan_library.prayer_audio_url("Maghrib", "http://host:8090")

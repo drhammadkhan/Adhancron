@@ -62,7 +62,7 @@ class AdhanLibraryApiTests(unittest.TestCase):
         self.assertFalse(next(a for a in listing["adhans"] if a["id"] == other)["rotation"])
 
         after_delete = self.client.delete(f"/api/adhans/{fajr}").json()
-        self.assertEqual(after_delete["selection"]["fajr"], adhan_library.DEFAULT_AUDIO_FILE)
+        self.assertEqual(after_delete["selection"]["fajr"], adhan_library.default_fajr())
         self.assertEqual(self.client.get(f"/audio/{fajr}").status_code, 404)
 
     def test_rejects_bad_requests(self):

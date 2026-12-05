@@ -25,11 +25,14 @@
 #define ADHAN_LIBRARY_PATH_MAX 160
 #define ADHAN_LIBRARY_MAX_FILES 40
 #define ADHAN_LIBRARY_PRAYER_FAJR 0
+/* The Fajr adhan published with the firmware and synced to the SD card. */
+#define ADHAN_LIBRARY_SYNCED_FAJR "Fajr adhan (Adhancron).mp3"
 
 typedef struct {
     char name[ADHAN_LIBRARY_NAME_MAX];
     long size;
     bool builtin;
+    bool synced;  /* managed by the GitHub sync; cannot be deleted */
     bool rotation;
 } adhan_library_entry_t;
 
@@ -68,6 +71,13 @@ bool adhan_library_in_rotation(const char *name);
 bool adhan_library_delete(const char *name);
 /* Record a newly uploaded file (enables it for rotation). */
 void adhan_library_added(const char *name);
+
+/*
+ * Record that the synced Fajr adhan was written. On its first install it
+ * becomes the Fajr choice and is kept out of the random rotation; later
+ * updates leave the owner's choices alone.
+ */
+void adhan_library_synced_fajr_installed(bool first_install);
 
 /*
  * Choose the recording for a prayer (0 = Fajr ... 4 = Isha). For a random

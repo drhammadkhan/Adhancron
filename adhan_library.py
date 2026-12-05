@@ -1,6 +1,7 @@
 """Adhan recording library shared by the dashboard, cron triggers and desktop app.
 
-Recordings live in ``DATA_DIR/adhans``. The bundled ``DEFAULT_AUDIO_FILE`` is
+Recordings live in ``DATA_DIR/adhans``. The bundled ``DEFAULT_AUDIO_FILE`` and
+``FAJR_AUDIO_FILE`` (the default Fajr adhan, also synced to ESP32 clocks) are
 always available and cannot be deleted. A small JSON file keeps display names,
 which recordings take part in the random rotation, the Fajr choice and the
 choice for the other four prayers.
@@ -36,6 +37,10 @@ LIBRARY_QUOTA_BYTES = int(float(os.getenv("ADHAN_LIBRARY_MAX_MB", "250")) * MB)
 MIN_FREE_BYTES = int(float(os.getenv("ADHAN_MIN_FREE_MB", "100")) * MB)
 MAX_FILES = int(os.getenv("ADHAN_LIBRARY_MAX_FILES", "40"))
 
+# Fajr adhan bundled with every edition (and synced to ESP32 clocks).
+FAJR_AUDIO_FILE = os.getenv("ADHAN_FAJR_AUDIO_FILE", "fajr_adhan.mp3")
+BUNDLED_NAMES = {DEFAULT_AUDIO_FILE: "Bundled adhan", FAJR_AUDIO_FILE: "Fajr adhan (bundled)"}
+
 RANDOM = "random"
 PRAYER_PLACEHOLDER = re.compile(r"^prayer-(?P<prayer>[A-Za-z]+)\.mp3$")
 LIBRARY_FILENAME = re.compile(r"^adhan-[a-z0-9-]{1,48}-[0-9a-f]{6}\.mp3$")
@@ -54,8 +59,13 @@ class LibraryError(ValueError):
 # --------------------------------------------------------------------------- state
 
 
+def default_fajr() -> str:
+    return FAJR_AUDIO_FILE if bundled_path(FAJR_AUDIO_FILE) else DEFAULT_AUDIO_FILE
+
+
 def _default_state() -> dict:
-    return {"files": {}, "fajr": DEFAULT_AUDIO_FILE, "others": DEFAULT_AUDIO_FILE, "last": ""}
+    # Until the owner chooses otherwise, Fajr plays the bundled Fajr adhan.
+    return {"files": {}, "fajr": default_fajr(), "others": DEFAULT_AUDIO_FILE, "last": ""}
 
 
 def _load_state() -> dict:
@@ -92,11 +102,18 @@ def builtin_path() -> Path:
     return (APP_DIR / DEFAULT_AUDIO_FILE).resolve()
 
 
+def bundled_path(filename: str) -> Path | None:
+    """Path of a recording shipped with the app, if it is present."""
+    if filename not in BUNDLED_NAMES:
+        return None
+    path = (APP_DIR / filename).resolve()
+    return path if path.is_file() else None
+
+
 def library_path(filename: str) -> Path | None:
     """Return the on-disk path of a library recording, or None if unknown."""
-    if filename == DEFAULT_AUDIO_FILE:
-        path = builtin_path()
-        return path if path.is_file() else None
+    if filename in BUNDLED_NAMES:
+        return bundled_path(filename)
     if not LIBRARY_FILENAME.match(filename):
         return None
     path = (LIBRARY_DIR / filename).resolve()
@@ -118,25 +135,27 @@ def _display_name(filename: str, meta: dict) -> str:
     name = meta.get("name")
     if isinstance(name, str) and name.strip():
         return name.strip()
-    if filename == DEFAULT_AUDIO_FILE:
-        return "Bundled adhan"
-    return filename
+    return BUNDLED_NAMES.get(filename, filename)
 
 
 def list_adhans() -> list[dict]:
     with _lock:
         state = _load_state()
         entries: list[dict] = []
-        builtin = builtin_path()
-        if builtin.is_file():
-            meta = state["files"].get(DEFAULT_AUDIO_FILE, {})
+        for filename in BUNDLED_NAMES:
+            path = bundled_path(filename)
+            if path is None:
+                continue
+            meta = state["files"].get(filename, {})
+            # The Fajr recording stays out of the random choice by default.
+            default_rotation = filename != FAJR_AUDIO_FILE
             entries.append(
                 {
-                    "id": DEFAULT_AUDIO_FILE,
-                    "name": _display_name(DEFAULT_AUDIO_FILE, meta),
-                    "size": builtin.stat().st_size,
+                    "id": filename,
+                    "name": _display_name(filename, meta),
+                    "size": path.stat().st_size,
                     "builtin": True,
-                    "rotation": meta.get("rotation", True) is not False,
+                    "rotation": meta.get("rotation", default_rotation) is not False,
                 }
             )
         for path in _uploaded_files():
@@ -257,8 +276,8 @@ def update_adhan(filename: str, name: str | None = None, rotation: bool | None =
 
 def delete_adhan(filename: str) -> None:
     with _lock:
-        if filename == DEFAULT_AUDIO_FILE:
-            raise LibraryError("The bundled adhan cannot be deleted")
+        if filename in BUNDLED_NAMES:
+            raise LibraryError("Bundled recordings cannot be deleted")
         path = library_path(filename)
         if path is None:
             raise LibraryError("Adhan recording not found", 404)
@@ -268,7 +287,7 @@ def delete_adhan(filename: str) -> None:
         # Anything that pointed at the deleted recording falls back to the
         # bundled adhan so the schedule never references a missing file.
         if state["fajr"] == filename:
-            state["fajr"] = DEFAULT_AUDIO_FILE
+            state["fajr"] = default_fajr()
         if state["others"] == filename:
             state["others"] = DEFAULT_AUDIO_FILE
         if state["last"] == filename:
@@ -282,7 +301,7 @@ def delete_adhan(filename: str) -> None:
 def get_selection() -> dict:
     with _lock:
         state = _load_state()
-    fajr = state["fajr"] if library_path(state["fajr"]) else DEFAULT_AUDIO_FILE
+    fajr = state["fajr"] if library_path(state["fajr"]) else default_fajr()
     others = state["others"]
     if others != RANDOM and not library_path(others):
         others = DEFAULT_AUDIO_FILE

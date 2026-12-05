@@ -121,6 +121,26 @@ int main(void) {
     assert(adhan_library_choose(2, 5, name, sizeof(name)));
     assert(strcmp(name, ADHAN_LIBRARY_BUILTIN) == 0);
 
+    /* The Fajr adhan synced from GitHub: first install makes it the Fajr
+     * choice and keeps it out of rotation; it cannot be deleted; an
+     * update does not override a later owner choice. */
+    add_card_file(ADHAN_LIBRARY_SYNCED_FAJR);
+    adhan_library_synced_fajr_installed(true);
+    adhan_library_get_selection(fajr, others);
+    assert(strcmp(fajr, ADHAN_LIBRARY_SYNCED_FAJR) == 0);
+    assert(!adhan_library_in_rotation(ADHAN_LIBRARY_SYNCED_FAJR));
+    assert(!adhan_library_delete(ADHAN_LIBRARY_SYNCED_FAJR));
+    const int synced_count = adhan_library_list(entries, ADHAN_LIBRARY_MAX_FILES + 1);
+    bool marked = false;
+    for (int index = 0; index < synced_count; index++) {
+        if (strcmp(entries[index].name, ADHAN_LIBRARY_SYNCED_FAJR) == 0) marked = entries[index].synced;
+    }
+    assert(marked);
+    assert(adhan_library_set_selection(ADHAN_LIBRARY_BUILTIN, NULL));
+    adhan_library_synced_fajr_installed(false);
+    adhan_library_get_selection(fajr, others);
+    assert(strcmp(fajr, ADHAN_LIBRARY_BUILTIN) == 0);
+
     char command[400];
     snprintf(command, sizeof(command), "rm -rf %s", root);
     assert(system(command) == 0);

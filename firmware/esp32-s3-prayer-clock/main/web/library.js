@@ -1,5 +1,7 @@
 // Adhan library on the microSD card. Served after app.js as part of /ui.js.
 const libraryLabel = file => file.builtin ? 'Built-in adhan' : file.name.replace(/\.mp3$/i, '');
+const librarySource = file => file.builtin ? 'Internal storage'
+  : file.synced ? `SD card, ${librarySize(file.size)}, updated from GitHub` : `SD card, ${librarySize(file.size)}`;
 
 function librarySize(bytes) {
   if (bytes >= 1073741824) return `${(bytes / 1073741824).toFixed(1)} GB`;
@@ -42,7 +44,7 @@ function renderLibrary(data) {
     title.textContent = libraryLabel(file);
     const note = document.createElement('p');
     note.className = 'field-note';
-    const roles = [file.builtin ? 'Internal storage' : `SD card, ${librarySize(file.size)}`];
+    const roles = [librarySource(file)];
     if (file.name === data.fajr) roles.push('Fajr');
     if (file.name === data.others) roles.push('Dhuhr to Isha');
     note.textContent = roles.join(' · ');
@@ -57,7 +59,7 @@ function renderLibrary(data) {
     rotation.append(checkbox, ' Random');
     const actions = document.createElement('div');
     actions.append(libraryButton('Play', button => libraryPlay(file.name, button)));
-    if (!file.builtin) {
+    if (!file.builtin && !file.synced) {
       actions.append(' ', libraryButton('Delete', () => {
         if (confirm(`Delete ${libraryLabel(file)} from the SD card?`)) {
           libraryAction(`/api/adhans/delete?name=${encodeURIComponent(file.name)}`);
@@ -68,9 +70,10 @@ function renderLibrary(data) {
     row.append(text, rotation, actions);
     list.append(row);
   });
-  byId('library-storage').textContent = data.sd_mounted
+  byId('library-storage').textContent = (data.sd_mounted
     ? `${data.files.length - (data.files[0]?.builtin ? 1 : 0)} of ${data.max_files} recordings on the SD card · ${librarySize(data.sd_free)} free of ${librarySize(data.sd_total)}`
-    : 'Insert a FAT32 microSD card to add more adhans. The built-in adhan is used until then.';
+    : 'Insert a FAT32 microSD card to add more adhans. The built-in adhan is used until then.')
+    + (data.fajr_sync ? ` · ${data.fajr_sync}` : '');
   byId('library-upload').disabled = !data.sd_mounted;
 }
 

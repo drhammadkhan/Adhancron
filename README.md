@@ -369,6 +369,7 @@ Environment variables:
 | `ADHAN_VOLUME` | Playback volume, `0.0` to `1.0` | `0.8` |
 | `ADHAN_AUDIO_FILE` | Audio file served from `/audio` | `adhan_final.mp3` |
 | `ADHAN_TAKBEER_FILE` | Bundled Eid takbeer filename | `eid_takbeer.mp3` |
+| `ADHAN_FAJR_AUDIO_FILE` | Bundled Fajr adhan, used for Fajr until another is chosen | `fajr_adhan.mp3` |
 | `ADHAN_AUDIO_URL` | One external adhan URL for every prayer; bypasses the adhan library | empty |
 | `ADHAN_MAX_UPLOAD_MB` | Largest adhan MP3 the library accepts | `15` |
 | `ADHAN_LIBRARY_MAX_MB` | Total space uploaded adhans may use | `250` |
@@ -415,7 +416,9 @@ Do not commit files from `/data`. They may contain local configuration or secret
 
 - Add MP3s (up to 15 MB each). They are stored in `/data/adhans`. The
   bundled `adhan_final.mp3` is always available and cannot be deleted.
-- **Fajr adhan** plays at Fajr only.
+- **Fajr adhan** plays at Fajr only. By default it is the bundled
+  `fajr_adhan.mp3`, the same recording ESP32 clocks download to their SD card.
+  Like `adhan_final.mp3`, it is always available and cannot be deleted.
 - **Dhuhr, Asr, Maghrib and Isha** play one fixed recording or **Random from
   rotation**. A random pick never repeats the previous random pick. It leaves
   out the Fajr recording, and any recording whose **In rotation** box is
@@ -620,6 +623,7 @@ http://YOUR_DOCKER_HOST_IP:8090/audio/adhan_final.mp3 • volume 0.8
 | `update_adhan.py` | Wrapper used by cron/startup |
 | `prayer_times.json` | Prayer time data |
 | `adhan_final.mp3` | Default adhan audio |
+| `fajr_adhan.mp3` | Default Fajr adhan, also published for ESP32 clocks |
 | `Dockerfile` | Container image |
 | `docker-entrypoint.sh` | Starts updater, cron, and web UI |
 | `docker-compose.yml` | Generic Docker Compose file |
