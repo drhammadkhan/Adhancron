@@ -445,6 +445,17 @@ def index() -> FileResponse:
     return FileResponse(BASE_DIR / "static" / "index.html")
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> FileResponse:
+    return FileResponse(BASE_DIR / "static" / "favicon.ico", media_type="image/x-icon")
+
+
+@app.get("/apple-touch-icon.png", include_in_schema=False)
+@app.get("/apple-touch-icon-precomposed.png", include_in_schema=False)
+def apple_touch_icon() -> FileResponse:
+    return FileResponse(BASE_DIR / "static" / "apple-touch-icon.png", media_type="image/png")
+
+
 @app.get("/display")
 def display() -> FileResponse:
     return FileResponse(BASE_DIR / "static" / "display.html")

@@ -112,6 +112,18 @@ class WebAssetsTest(unittest.TestCase):
         script = (WEB / "library.js").read_text()
         self.assertIn("Ready to upload", script)
 
+    def test_every_page_has_a_favicon_that_is_embedded_and_served(self):
+        for name in ("index.html", "wifi.html", "location.html"):
+            html = (WEB / name).read_text()
+            self.assertIn('rel="icon" type="image/png" href="/favicon.png"', html)
+            self.assertIn('rel="apple-touch-icon" href="/apple-touch-icon.png"', html)
+        for icon in ("favicon.png", "apple-touch-icon.png"):
+            self.assertTrue((WEB / icon).read_bytes().startswith(b"\x89PNG"))
+            self.assertIn(f"web/{icon}", (ROOT / "main" / "CMakeLists.txt").read_text())
+        server = (ROOT / "main" / "web_server.c").read_text()
+        for uri in ("/favicon.png", "/favicon.ico", "/apple-touch-icon.png"):
+            self.assertIn(f'.uri = "{uri}"', server)
+
     def test_mobile_save_dock_is_viewport_centred(self):
         css = (WEB / "app.css").read_text()
         self.assertIn(".save-dock {", css)

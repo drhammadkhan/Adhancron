@@ -42,6 +42,10 @@ extern const uint8_t web_location_html_start[] asm("_binary_location_html_start"
 extern const uint8_t web_app_css_start[] asm("_binary_app_css_start");
 extern const uint8_t web_app_js_start[] asm("_binary_app_js_start");
 extern const uint8_t web_library_js_start[] asm("_binary_library_js_start");
+extern const uint8_t web_favicon_start[] asm("_binary_favicon_png_start");
+extern const uint8_t web_favicon_end[] asm("_binary_favicon_png_end");
+extern const uint8_t web_touch_icon_start[] asm("_binary_apple_touch_icon_png_start");
+extern const uint8_t web_touch_icon_end[] asm("_binary_apple_touch_icon_png_end");
 
 static void restart_task(void *unused) {
     vTaskDelay(pdMS_TO_TICKS(1200));
@@ -84,6 +88,16 @@ static esp_err_t script_handler(httpd_req_t *request) {
         return ESP_FAIL;
     }
     return httpd_resp_send_chunk(request, NULL, 0);
+}
+
+/* Browser tab icon (also answered at /favicon.ico) and home-screen icon. */
+static esp_err_t icon_handler(httpd_req_t *request) {
+    const bool touch = strstr(request->uri, "apple-touch-icon") != NULL;
+    const uint8_t *start = touch ? web_touch_icon_start : web_favicon_start;
+    const uint8_t *end = touch ? web_touch_icon_end : web_favicon_end;
+    httpd_resp_set_type(request, "image/png");
+    httpd_resp_set_hdr(request, "Cache-Control", "public, max-age=604800");
+    return httpd_resp_send(request, (const char *)start, end - start);
 }
 
 static void timezone_for_location(adhan_settings_t *settings) {
@@ -1249,7 +1263,7 @@ static esp_err_t audio_file_handler(httpd_req_t *request) {
 
 void web_server_start(adhan_settings_t *settings, bool *storage_is_mounted, bool *sd_is_mounted, bool *adhan_available, bool *takbeer_available, web_play_callback_t play_callback, web_playback_active_t playback_active_callback) {
     current_settings = settings; storage_mounted = storage_is_mounted; sd_card_mounted = sd_is_mounted; adhan_audio_available = adhan_available; takbeer_audio_available = takbeer_available; play_audio = play_callback; playback_active = playback_active_callback;
-    httpd_handle_t server = NULL; httpd_config_t config = HTTPD_DEFAULT_CONFIG(); config.max_uri_handlers = 24; config.stack_size = 12288;
+    httpd_handle_t server = NULL; httpd_config_t config = HTTPD_DEFAULT_CONFIG(); config.max_uri_handlers = 28; config.stack_size = 12288;
     if (httpd_start(&server, &config) != ESP_OK) { ESP_LOGE(TAG, "Could not start web server"); return; }
     const httpd_uri_t root = {.uri = "/", .method = HTTP_GET, .handler = page_handler};
     const httpd_uri_t save = {.uri = "/api/settings", .method = HTTP_POST, .handler = settings_handler};
@@ -1268,12 +1282,17 @@ void web_server_start(adhan_settings_t *settings, bool *storage_is_mounted, bool
     const httpd_uri_t firmware_update = {.uri = "/api/update", .method = HTTP_POST, .handler = firmware_update_handler};
     const httpd_uri_t stylesheet = {.uri = "/ui.css", .method = HTTP_GET, .handler = stylesheet_handler};
     const httpd_uri_t script = {.uri = "/ui.js", .method = HTTP_GET, .handler = script_handler};
+    const httpd_uri_t favicon_png = {.uri = "/favicon.png", .method = HTTP_GET, .handler = icon_handler};
+    const httpd_uri_t favicon_ico = {.uri = "/favicon.ico", .method = HTTP_GET, .handler = icon_handler};
+    const httpd_uri_t touch_icon = {.uri = "/apple-touch-icon.png", .method = HTTP_GET, .handler = icon_handler};
+    const httpd_uri_t touch_icon_precomposed = {.uri = "/apple-touch-icon-precomposed.png", .method = HTTP_GET, .handler = icon_handler};
     const httpd_uri_t library_list = {.uri = "/api/adhans", .method = HTTP_GET, .handler = library_list_handler};
     const httpd_uri_t library_upload = {.uri = "/api/adhans", .method = HTTP_POST, .handler = library_upload_handler};
     const httpd_uri_t library_select = {.uri = "/api/adhans/select", .method = HTTP_POST, .handler = library_select_handler};
     const httpd_uri_t library_rotation = {.uri = "/api/adhans/rotation", .method = HTTP_POST, .handler = library_rotation_handler};
     const httpd_uri_t library_delete = {.uri = "/api/adhans/delete", .method = HTTP_POST, .handler = library_delete_handler};
     httpd_register_uri_handler(server, &root); httpd_register_uri_handler(server, &save); httpd_register_uri_handler(server, &play); httpd_register_uri_handler(server, &play_takbeer); httpd_register_uri_handler(server, &upload); httpd_register_uri_handler(server, &upload_takbeer); httpd_register_uri_handler(server, &status); httpd_register_uri_handler(server, &location); httpd_register_uri_handler(server, &wifi); httpd_register_uri_handler(server, &audio_file); httpd_register_uri_handler(server, &takbeer_file); httpd_register_uri_handler(server, &networks); httpd_register_uri_handler(server, &cast_devices); httpd_register_uri_handler(server, &dlna_devices); httpd_register_uri_handler(server, &firmware_update); httpd_register_uri_handler(server, &stylesheet); httpd_register_uri_handler(server, &script);
+    httpd_register_uri_handler(server, &favicon_png); httpd_register_uri_handler(server, &favicon_ico); httpd_register_uri_handler(server, &touch_icon); httpd_register_uri_handler(server, &touch_icon_precomposed);
     httpd_register_uri_handler(server, &library_list); httpd_register_uri_handler(server, &library_upload); httpd_register_uri_handler(server, &library_select); httpd_register_uri_handler(server, &library_rotation); httpd_register_uri_handler(server, &library_delete);
     ESP_LOGI(TAG, "Web setup interface is ready");
 }

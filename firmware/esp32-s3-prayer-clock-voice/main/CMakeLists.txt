@@ -20,7 +20,10 @@ idf_component_register(
         "${ADHAN_BASE_MAIN}/web_server.c"
         "voice_commands.c"
     INCLUDE_DIRS "." "${ADHAN_BASE_MAIN}"
-    EMBED_FILES "${ADHAN_BASE_MAIN}/eid_takbeer.mp3"
+    EMBED_FILES
+        "${ADHAN_BASE_MAIN}/eid_takbeer.mp3"
+        "${ADHAN_BASE_MAIN}/web/favicon.png"
+        "${ADHAN_BASE_MAIN}/web/apple-touch-icon.png"
     EMBED_TXTFILES
         "${ADHAN_BASE_MAIN}/web/index.html"
         "${ADHAN_BASE_MAIN}/web/wifi.html"
